@@ -2,7 +2,7 @@
 
 class Window(
         WidgetsMixin, ChromeMixin, PluginsMixin, ActionsMixin, ThemeMixin, EventsMixin,
-        WindowFitMixin, DashboardMixin, FanCardMixin, PowerMixin,
+        WindowFitMixin, DashboardMixin, FanCardMixin, SubWindowsMixin, PowerMixin,
         SmartSwitchMixin, SmartSwitchViewMixin, SmartSwitchEventsMixin,
         DisplayMixin, BackgroundPickerMixin, BrightnessMixin,
         GraphicsMixin, GpuModeMixin, SystemMixin,
@@ -13,6 +13,11 @@ class Window(
         self.Gtk, self.Gdk, self.GLib = Gtk, Gdk, GLib
         self.busy = False
         self.reading = False
+        self.refresh_queued = False
+        self.last_data = None
+        self.subwindows = {}
+        self.detail_state = {}
+        self.metric_history = MetricHistory()
         self.gpu_current = None  # graphics_state() once it is read
         self.actions = []
         self.meter = CpuMeter()

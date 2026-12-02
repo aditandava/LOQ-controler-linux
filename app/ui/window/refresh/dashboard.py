@@ -3,6 +3,13 @@ class ShowDashboardMixin:
 
     def show_stats(self, data):
         temp, use, memory, battery = (data[k] for k in ("cpu_temp", "cpu_use", "memory", "battery"))
+        history = getattr(self, "metric_history", None)
+        if history is not None:
+            history.push("cpu_temp", temp)
+            history.push("cpu_use", use)
+            history.push("memory", (memory[0] / memory[1] * 100.0) if memory else None)
+            history.push("battery", battery.get("capacity") if battery else None)
+            history.push("watts", battery.get("watts") if battery else None)
         self.stat("cpu_temp", "n/a" if temp is None else f"{temp:.0f}", "" if temp is None else "°C",
                   None if temp is None else temp_level(temp), pill=temp_word(temp))
         self.stat("cpu_use", "…" if use is None else f"{use:.0f}", "" if use is None else "%",

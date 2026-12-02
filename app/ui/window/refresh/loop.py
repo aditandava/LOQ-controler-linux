@@ -33,17 +33,28 @@ class RefreshMixin:
 
     def refresh(self):
         if self.reading:
+            self.refresh_queued = True
             return
         self.reading = True
+        self.refresh_queued = False
+        keys = tuple(getattr(self, "subwindows", {}).keys())
+        detail_state = getattr(self, "detail_state", None)
 
         def done(data, error):
             self.reading = False
             if error:
                 self.say(error, True)
             else:
+                self.last_data = data
                 self.show_data(data)
+            if getattr(self, "refresh_queued", False):
+                self.refresh_queued = False
+                self.refresh()
 
-        self.background(lambda: snapshot(self.meter, self.fan_watcher, self.gpu_temp), done)
+        self.background(
+            lambda: snapshot(self.meter, self.fan_watcher, self.gpu_temp,
+                             detail_keys=keys, detail_state=detail_state),
+            done)
 
     def stat(self, key, number, unit="", level=None, charging=False, pill=None):
         """Sets one Dashboard card: the number (with a small unit), the picture and the pill.
@@ -61,5 +72,7 @@ class RefreshMixin:
     def show_data(self, data):
         for name in self.PANELS:  # each panel on its own: one failing panel cannot hide the rest
             guarded(name, getattr(self, name), data)
+        if hasattr(self, "update_subwindows"):
+            guarded("update_subwindows", self.update_subwindows, data)
 
 

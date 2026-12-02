@@ -59,7 +59,7 @@ The built files must not change; `git diff --stat` on `src/` should show nothing
 | `features/idle/` | hypridle process and config (`hypridle/`), sleep timer (`timer/`) |
 | `features/performance/` | what the machine offers (`detect/`), profiles (`profiles/`) |
 | `features/graphics/` | NVIDIA state (`status/`), GPU / MUX switching (`switching/`) |
-| `features/sensors/` | temperature and fans (`thermal/`), GPU temperature (`gpu_temp/`), CPU, memory, `snapshot()` (`system/`) |
+| `features/sensors/` | temperature and fans (`thermal/`), GPU temperature (`gpu_temp/`), CPU, memory, `snapshot()` (`system/`), on-demand sub-window telemetry and rolling history (`details/`) |
 | `features/smart_switch/` | `config/`, `apply.py`, background `daemon/` |
 | `features/*/` | Fn lock and camera, backlight (`brightness/`), display (`display/`), presets (`presets/`) |
 | `ui/theme/` | colours, CSS in `rules/`, `build_css` |
@@ -70,6 +70,7 @@ The built files must not change; `git diff --stat` on `src/` should show nothing
 | `ui/start_gui.py` | GTK bootstrap |
 | `ui/window/widgets/` | widget builders, title/tab/status rows, plugin loading, the slim animated scrollbar (`slim_scroll/`) |
 | `ui/window/tabs/` | the tabs: `dashboard.py`, `fan_card.py`, `power.py`, `smart_switch/`, `display/`, `graphics/`, `system.py` |
+| `ui/window/subwindows/` | clickable Dashboard card sub-windows: `sparkline.py`, `core_bars.py`, `helpers.py`, `cpu_temp.py`, `cpu_load.py`, `memory.py`, `battery.py`, `power.py`, `manager.py` |
 | `ui/window/refresh/` | periodic refresh (`loop.py`) and the `show_*` methods that fill the tabs |
 | `ui/window/actions.py`, `theme_loader.py`, `events.py` | busy state and background work, CSS loading and following HyDE live, key/close |
 | `ui/window/size.py`, `window.py` | fitting the window to the screen; `class Window(...mixins)` and its constructor |
@@ -111,6 +112,16 @@ embeds them into the app (the `@generated:wallpapers` line in `app/manifest.txt`
 To add a scene for a new tab: add `assets/wallpapers/<page>.svg` and a line in `TAB_SCENES`
 (`app/ui/background/look/`). A tab without a scene (plugin tabs) shows the dashboard one.
 The HyDE wallpaper is no longer used; HyDE is only used for the colour theme.
+
+### Dashboard sub-windows
+Each of the five Dashboard meter cards (`cpu_temp`, `cpu_use`, `memory`, `battery`, `watts`) is wrapped
+in `clickable_card()` (`ui/window/tabs/dashboard.py`) using a transparent `Gtk.EventBox` placed above child
+widgets (`set_above_child(True)`), so clicking anywhere on the card opens its `Gtk.Window` sub-window
+(`SubWindowsMixin` in `ui/window/subwindows/manager.py`). Open sub-windows inherit `.loq` and `.subwin`
+styling, support a **Pin** (`set_keep_above`) toggle and `Escape` to close, and receive live updates from
+`RefreshMixin.show_data()`. `MetricHistory` (`features/sensors/details/metric_history.py`) tracks rolling
+samples for the Cairo `SparklineWidget` and session Min/Avg/Max, while `detail_snapshot()` only reads
+per-core, per-sensor, process, and hardware details for sub-window keys that are currently open.
 
 ## helper/ — root helper
 
@@ -171,7 +182,7 @@ screen to the new ones in `MODE_FADE_SECONDS`, on the same timer as the slide. N
 `docs/LOQ Center file guide.md` lists every file, its size, and what it covers (one row per small module).
 
 ## Checks
-`make check` rebuilds, compiles every section, runs `bash -n` on the scripts and on every installer piece, and the 229 unit tests
+`make check` rebuilds, compiles every section, runs `bash -n` on the scripts and on every installer piece, and the 245 unit tests
 in `tests/`. The GTK window itself needs a desktop session: use `make run`.
 
 Tests are in small `tests/test_*.py` files, one subject each. Set-up that several of them share is in

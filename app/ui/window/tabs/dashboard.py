@@ -20,12 +20,13 @@ class DashboardMixin:
             box = self.vbox(6)
             box.get_style_context().add_class("card")
             column, line, width = spots.get(key, (index % 3, index // 3, 1))
-            grid.attach(box, column, line, width, 1)
             if key == "fans":
+                grid.attach(box, column, line, width, 1)
                 self.add(box, self.label(title, "muted"))
                 self.build_fan_card(box)
             else:
                 self.build_meter_card(box, key, title)
+                grid.attach(self.clickable_card(key, box), column, line, width, 1)
         card = self.card(page, "One-click presets")
         row = self.Gtk.Box(spacing=8)
         row.set_homogeneous(True)
@@ -35,6 +36,33 @@ class DashboardMixin:
             row.pack_start(button, True, True, 0)
             self.preset_buttons[key] = button
         self.add(card, row)
+
+    def clickable_card(self, key, box):
+        """Wraps a dashboard meter card so clicking anywhere on it opens its sub-window."""
+        box.get_style_context().add_class("card-clickable")
+        event_box = self.Gtk.EventBox()
+        event_box.set_visible_window(False)
+        event_box.set_above_child(True)
+        mask = self.Gdk.EventMask
+        event_box.add_events(mask.BUTTON_PRESS_MASK | mask.ENTER_NOTIFY_MASK | mask.LEAVE_NOTIFY_MASK)
+        event_box.add(box)
+
+        def on_realize(widget):
+            win = widget.get_window()
+            if win:
+                win.set_cursor(self.Gdk.Cursor.new_from_name(widget.get_display(), "pointer"))
+
+        def on_press(_w, event):
+            if event.type == self.Gdk.EventType.BUTTON_PRESS and event.button == 1:
+                self.open_subwindow(key)
+                return True
+            return False
+
+        event_box.connect("realize", on_realize)
+        event_box.connect("enter-notify-event", lambda *_: self.flag(box, "card-hover", True) or False)
+        event_box.connect("leave-notify-event", lambda *_: self.flag(box, "card-hover", False) or False)
+        event_box.connect("button-press-event", on_press)
+        return event_box
 
     def build_meter_card(self, box, key, title):
         """A card with its title and status pill on top, the animated picture and the number."""

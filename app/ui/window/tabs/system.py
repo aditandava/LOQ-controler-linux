@@ -67,6 +67,8 @@ class SystemMixin:
                 return
             self.sys_extra["modules"] = ("Memory", result)
             self.render_system()
+            if getattr(self, "last_data", None) is not None and hasattr(self, "update_subwindows"):
+                self.update_subwindows(self.last_data)
             self.say("Memory modules read")
 
         if self.busy:

@@ -40,13 +40,13 @@ Every part file is kept small: one job per file, about 30 lines at most. A part 
 
 ## Sizes
 
-The repo has 368 files, about 1.12 MB and 22,899+ lines. All 229 unit tests run without failures, though firmware-specific hardware paths remain unverified on real hardware. The code is split into 288 small part files (app 176, helper 50, installer 23, RGB plugin 39); the five built files did not change.
+All 245 unit tests run without failures, though firmware-specific hardware paths remain unverified on real hardware. The `app/` folder now holds 195 Python part files (plus `manifest.txt`), `helper/` holds 50, `installer/` holds 23, and the RGB plugin holds 39.
 
 | Folder | Files | Bytes | Lines | Holds |
 | --- | --- | --- | --- | --- |
-| `src/` | 4 | 338,855 | 6,333 | Built files the installer installs |
-| `app/` | 177 | 212,836 | 5,183 | The window and its logic (small parts) |
-| `tests/` | 39 | 127,263 | 2,963 | Automated tests |
+| `src/` | 4 | 390,227 | 7,571 | Built files the installer installs |
+| `app/` | 196 | 264,902 | 6,440 | The window and its logic (small parts) |
+| `tests/` | 41 | 140,051 | 3,239 | Automated tests |
 | (top level) | 6 | 116,926 | 2,759 | README, licence, installers, Makefile |
 | `plugins/` | 49 | 100,355 | 2,694 | RGB keyboard plugin |
 | `assets/` | 8 | 84,222 | 223 | Wallpapers, permissions, theme template |
@@ -62,7 +62,7 @@ These are generated from the part files, so edit the parts, not these.
 
 | File | Bytes | Lines | Built from |
 | --- | --- | --- | --- |
-| `src/loq-center` | 288,037 | 5,015 | `app/` plus the wallpapers |
+| `src/loq-center` | 339,409 | 6,253 | `app/` plus the wallpapers |
 | `src/loq-center-helper` | 47,636 | 1,252 | `helper/` |
 | `src/dev.loqcenter.policy` | 2,348 | 49 | Copy of the file in `assets/` |
 | `src/loq-center.dcol` | 834 | 17 | Copy of the file in `assets/` |
@@ -72,7 +72,7 @@ These are generated from the part files, so edit the parts, not these.
 
 ## app/ (the window)
 
-176 small files, joined into `src/loq-center`. It runs as your normal user. Each file holds one function, one small class or a few related constants, so any change touches a few lines in one place. A bold row is the old larger file; the rows under it are its pieces, in join order.
+195 small Python files, joined into `src/loq-center`. It runs as your normal user. Each file holds one function, one small class or a few related constants, so any change touches a few lines in one place. A bold row is the old larger file; the rows under it are its pieces, in join order.
 
 ### core/
 
@@ -150,7 +150,16 @@ These are generated from the part files, so edit the parts, not these.
 | `features/sensors/gpu_temp/gpu_temp.py` | 27 | 1,137 | GPU temperature for the Dashboard. It never wakes a sleeping NVIDIA GPU |
 | **`features/sensors/system/`** | | | CPU load, memory and a snapshot of all readings |
 | `features/sensors/system/cpu_meter.py` | 28 | 905 | Defines `CpuMeter`, `memory_info` |
-| `features/sensors/system/snapshot.py` | 11 | 569 | Defines `snapshot` |
+| `features/sensors/system/snapshot.py` | 14 | 747 | Defines `snapshot` (with optional on-demand sub-window `details`) |
+| **`features/sensors/details/`** | | | Rolling history and on-demand telemetry for Dashboard sub-windows |
+| `features/sensors/details/metric_history.py` | 40 | 1,317 | Rolling sample history and session min/avg/max (`MetricHistory`) |
+| `features/sensors/details/proc_processes.py` | 70 | 2,483 | Top CPU and resident-memory processes read directly from `/proc` |
+| `features/sensors/details/cpu_temp_details.py` | 27 | 1,139 | All readable `hwmon` temperature sensors sorted numerically |
+| `features/sensors/details/cpu_load_details.py` | 73 | 2,910 | Per-core load %, user/sys/iowait split, load avg, clocks, governor and boost |
+| `features/sensors/details/memory_details.py` | 37 | 1,339 | RAM, cache, slab, swap/ZRAM breakdown and top memory processes |
+| `features/sensors/details/battery_details.py` | 30 | 1,082 | Battery energy (`Wh`), full/design capacity, voltage, temp and hardware info |
+| `features/sensors/details/power_details.py` | 33 | 1,158 | User-readable CPU package watts via RAPL or `hwmon` |
+| `features/sensors/details/detail_snapshot.py` | 16 | 550 | Collects detailed telemetry only for currently open sub-windows |
 | **`features/sysinfo/pci/`** | | | Names of PCI devices |
 | `features/sysinfo/pci/pci_ids_files.py` | 10 | 642 | Defines `PCI_IDS_FILES`, `PCI_SHORT` |
 | `features/sysinfo/pci/pci_names.py` | 35 | 1,575 | Looks the ids (lower case hex, no 0x) up in pci.ids |
@@ -211,7 +220,17 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/window/actions.py` | 65 | 2,112 | Background work, busy state, status line and dialogs |
 | `ui/window/theme_loader.py` | 91 | 3,842 | Loading the CSS and the per-tab wallpaper, and following HyDE as it changes them |
 | `ui/window/events.py` | 16 | 396 | Window key and close handlers |
-| `ui/window/tabs/dashboard.py` | 70 | 3,176 | Dashboard tab (stats, fans, presets) |
+| **`ui/window/subwindows/`** | | | Clickable Dashboard card sub-windows (rolling charts, breakdowns, quick actions) |
+| `ui/window/subwindows/sparkline.py` | 114 | 4,097 | Cairo rolling line-and-area sparkline widget (`SparklineWidget`) |
+| `ui/window/subwindows/core_bars.py` | 61 | 2,501 | Cairo per-core CPU usage bar grid (`CoreBarsWidget`) |
+| `ui/window/subwindows/helpers.py` | 78 | 2,857 | Sub-window colours, summary formatting, grid builder and `WrapChoice` |
+| `ui/window/subwindows/cpu_temp.py` | 58 | 2,844 | CPU Temperature sub-window builder and live updater |
+| `ui/window/subwindows/cpu_load.py` | 65 | 3,382 | CPU Load sub-window builder and live updater |
+| `ui/window/subwindows/memory.py` | 61 | 2,963 | Memory sub-window builder and live updater |
+| `ui/window/subwindows/battery.py` | 76 | 3,826 | Battery sub-window builder and live updater |
+| `ui/window/subwindows/power.py` | 67 | 3,352 | Battery Power sub-window builder and live updater |
+| `ui/window/subwindows/manager.py` | 101 | 4,001 | Opens, pins, closes and updates Dashboard detail sub-windows (`SubWindowsMixin`) |
+| `ui/window/tabs/dashboard.py` | 98 | 4,484 | Dashboard tab (clickable stats cards, fans, presets) |
 | `ui/window/tabs/fan_card.py` | 34 | 1,536 | Dashboard fan box: CPU fan on the left, temperatures in the middle, GPU fan on the right |
 | `ui/window/tabs/power.py` | 21 | 1,030 | Power tab (performance mode, charging, sleep timer) |
 | `ui/window/tabs/smart_switch/build.py` | 60 | 2,472 | Smart Switch tab: layout |
@@ -222,14 +241,14 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/window/tabs/display/brightness.py` | 21 | 569 | Display tab: brightness slider |
 | `ui/window/tabs/graphics/sensors.py` | 36 | 1,626 | Graphics tab: layout and NVIDIA sensors |
 | `ui/window/tabs/graphics/mode.py` | 130 | 7,286 | Graphics tab: GPU / MUX mode |
-| `ui/window/tabs/system.py` | 100 | 3,916 | System tab: what this computer is made of (read from the system, not typed in) |
-| `ui/window/refresh/loop.py` | 65 | 2,628 | Periodic refresh. show_data() hands the new data to the show_* mixins |
-| `ui/window/refresh/dashboard.py` | 33 | 1,770 | Fills the dashboard and the title row |
+| `ui/window/tabs/system.py` | 102 | 4,071 | System tab: what this computer is made of (read from the system, not typed in) |
+| `ui/window/refresh/loop.py` | 78 | 3,208 | Periodic refresh. show_data() hands the new data to the show_* mixins and sub-windows |
+| `ui/window/refresh/dashboard.py` | 40 | 2,189 | Fills the dashboard, updates rolling metric history and the title row |
 | `ui/window/refresh/fans.py` | 20 | 879 | Fills the Dashboard fan box |
 | `ui/window/refresh/power.py` | 60 | 2,933 | Fills the Power tab |
 | `ui/window/refresh/hardware.py` | 55 | 2,357 | Fills the Display, Graphics and Smart Switch tabs and the switches |
 | `ui/window/size.py` | 30 | 1,298 | Defines `WINDOW_SIZE`, `WINDOW_MARGIN`, `window_size`, `WindowFitMixin` |
-| `ui/window/window.py` | 84 | 3,766 | The LOQ Center window. Its behaviour lives in the mixins under ui/window/ |
+| `ui/window/window.py` | 89 | 3,955 | The LOQ Center window. Its behaviour lives in the mixins under ui/window/ |
 
 ### ui/ (drawings, theme, controls)
 
@@ -242,7 +261,8 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/theme/rules/smart_switch.py` | 23 | 1,335 | Defines `RULES_SMART_SWITCH` |
 | `ui/theme/rules/switch.py` | 25 | 1,469 | Defines `RULES_SWITCH` |
 | `ui/theme/rules/menu.py` | 9 | 288 | Defines `RULES_MENU` |
-| `ui/theme/rules/combined.py` | 4 | 124 | Defines `RULES` |
+| `ui/theme/rules/subwindow.py` | 10 | 443 | Defines `RULES_SUBWINDOW` |
+| `ui/theme/rules/combined.py` | 4 | 142 | Defines `RULES` |
 | `ui/theme/build.py` | 24 | 1,301 | Defaults, overridden only by well-formed colour lines from the wallbash theme |
 | **`ui/background/look/`** | | | Saved background choice |
 | `ui/background/look/look_file.py` | 30 | 939 | Defines `LOOK_FILE`, `BACKGROUNDS`, `TAB_SCENES`, `DEFAULT_SCENE` … |
@@ -495,7 +515,7 @@ These 66 files test, build and describe the app. Sizes are in bytes.
 | `.gitignore` | 19 | Keeps Python cache files out of Git |
 | `loq_controller_install.sh` | 19,470 | Install, update and uninstall the app |
 | `loq_rgb.sh` | 52,929 | Install or remove the RGB tab |
-| `src/loq-center` | 288,037 | The built app |
+| `src/loq-center` | 339,409 | The built app |
 | `src/loq-center-helper` | 47,636 | The built root helper |
 | `src/dev.loqcenter.policy` | 2,348 | Permission rules to install |
 | `src/loq-center.dcol` | 834 | HyDE colour template to install |
@@ -536,6 +556,7 @@ These 66 files test, build and describe the app. Sizes are in bytes.
 | `case_mode_theme.py` | 1,963 | Shared setup: selector theme |
 | `test_app.py` | 4,278 | General app behaviour |
 | `test_stability.py` | 4,302 | One failure does not stop the rest |
+| `test_subwindows.py` | 8,278 | Dashboard sub-windows, detail telemetry and clickable cards |
 | `test_window_fit.py` | 1,738 | Window size |
 | `test_dashboard_cards.py` | 2,338 | Dashboard cards |
 | `test_meter_drawing.py` | 3,864 | Dashboard pictures |

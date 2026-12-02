@@ -1059,8 +1059,334 @@ def memory_info():
     return values["MemTotal"] - values["MemAvailable"], values["MemTotal"]
 
 
-def snapshot(meter, watcher=None, gpu=None):
+# -------------------------------------------------- Dashboard sub-window rolling history
+
+MAX_HISTORY = 60  # samples (~2 minutes at 2 s refresh)
+
+
+class MetricHistory:
+    """Rolling sample history and session min/avg/max per dashboard metric."""
+
+    def __init__(self, limit=MAX_HISTORY):
+        self.limit = limit
+        self.samples = {}
+        self.stats = {}  # key -> [min, sum, count, max]
+
+    def push(self, key, value):
+        if value is None:
+            return
+        value = float(value)
+        series = self.samples.setdefault(key, [])
+        series.append(value)
+        if len(series) > self.limit:
+            del series[:len(series) - self.limit]
+        stat = self.stats.get(key)
+        if stat is None:
+            self.stats[key] = [value, value, 1, value]
+        else:
+            stat[0] = min(stat[0], value)
+            stat[1] += value
+            stat[2] += 1
+            stat[3] = max(stat[3], value)
+
+    def series(self, key):
+        return list(self.samples.get(key, ()))
+
+    def summary(self, key):
+        """Returns (current, min, avg, max) or None if no samples yet."""
+        series = self.samples.get(key)
+        stat = self.stats.get(key)
+        if not series or not stat:
+            return None
+        return series[-1], stat[0], stat[1] / stat[2], stat[3]
+def _proc_entries(proc_root):
+    for entry in proc_root.iterdir():
+        if entry.name.isdigit():
+            yield entry
+
+
+def _read_comm(entry):
+    name = read(entry / "comm")
+    if name:
+        return name
+    cmdline = read(entry / "cmdline")
+    return cmdline.split("\x00")[0].rsplit("/", 1)[-1] if cmdline else entry.name
+
+
+def top_memory_processes(limit=5, proc_root=None):
+    """Top resident-memory processes from /proc without spawning subprocesses."""
+    root = PROC if proc_root is None else proc_root
+    page_mib = os.sysconf("SC_PAGE_SIZE") / 1_048_576
+    rows = []
+    for entry in _proc_entries(root):
+        statm = read(entry / "statm")
+        if not statm:
+            continue
+        parts = statm.split()
+        if len(parts) < 2:
+            continue
+        try:
+            rss_mib = int(parts[1]) * page_mib
+        except ValueError:
+            continue
+        if rss_mib > 0:
+            rows.append((rss_mib, int(entry.name), _read_comm(entry)))
+    rows.sort(reverse=True)
+    return [{"pid": pid, "name": name, "mib": mib} for mib, pid, name in rows[:limit]]
+
+
+def top_cpu_processes(prev_state, limit=5, proc_root=None):
+    """Top CPU processes from /proc/<pid>/stat deltas; mutates prev_state in place."""
+    root = PROC if proc_root is None else proc_root
+    now = time.monotonic()
+    hz = os.sysconf("SC_CLK_TCK")
+    cpus = max(1, os.cpu_count() or 1)
+    prev_map = prev_state.get("procs", {})
+    prev_time = prev_state.get("time")
+    dt = now - prev_time if prev_time is not None and now > prev_time else None
+    current, rows = {}, []
+    for entry in _proc_entries(root):
+        text = read(entry / "stat")
+        if not text:
+            continue
+        rparen = text.rfind(")")
+        if rparen < 0:
+            continue
+        fields = text[rparen + 2:].split()
+        if len(fields) < 13:
+            continue
+        try:
+            pid = int(entry.name)
+            ticks = int(fields[11]) + int(fields[12])
+        except ValueError:
+            continue
+        current[pid] = ticks
+        if dt and pid in prev_map and ticks >= prev_map[pid]:
+            pct = ((ticks - prev_map[pid]) / hz) / (dt * cpus) * 100.0
+            if pct >= 0.05:
+                rows.append((pct, pid, text[text.find("(") + 1:rparen]))
+    prev_state["procs"] = current
+    prev_state["time"] = now
+    rows.sort(reverse=True)
+    return [{"pid": pid, "name": name, "pct": min(100.0, pct)} for pct, pid, name in rows[:limit]]
+def _sensor_index(path):
+    match = re.search(r"(\d+)", path.name)
+    return int(match.group(1)) if match else 0
+
+
+def cpu_temp_details(sys_root=None):
+    """All readable hwmon temperature sensors sorted by chip and sensor index."""
+    root = (SYS if sys_root is None else sys_root) / "class/hwmon"
+    sensors = []
+    for hw in sorted(root.glob("hwmon*"), key=_sensor_index):
+        chip = read(hw / "name") or hw.name
+        for node in sorted(hw.glob("temp*_input"), key=_sensor_index):
+            raw = read_int(node)
+            if raw is None:
+                continue
+            prefix = node.name[:-len("_input")]
+            label = read(hw / f"{prefix}_label") or prefix.replace("temp", "Sensor ")
+            max_raw = read_int(hw / f"{prefix}_max")
+            crit_raw = read_int(hw / f"{prefix}_crit")
+            sensors.append({
+                "chip": chip,
+                "label": label,
+                "temp": raw / 1000.0,
+                "max": max_raw / 1000.0 if max_raw is not None else None,
+                "crit": crit_raw / 1000.0 if crit_raw is not None else None,
+            })
+    return sensors
+def _cpu_stat_rows(text):
+    rows = {}
+    for line in (text or "").splitlines():
+        if not line.startswith("cpu"):
+            continue
+        parts = line.split()
+        name = parts[0]
+        try:
+            vals = [int(v) for v in parts[1:9]]
+        except ValueError:
+            continue
+        if len(vals) >= 4:
+            rows[name] = vals
+    return rows
+
+
+def _cpu_frequencies(cpu_root):
+    freqs, govs = [], set()
+    for cpu_dir in sorted(cpu_root.glob("cpu[0-9]*"), key=_sensor_index):
+        freq = read_int(cpu_dir / "cpufreq/scaling_cur_freq")
+        if freq:
+            freqs.append(freq / 1000.0)
+        gov = read(cpu_dir / "cpufreq/scaling_governor")
+        if gov:
+            govs.add(gov)
+    boost = read_int(cpu_root / "cpufreq/boost")
+    if boost is None:
+        no_turbo = read_int(cpu_root / "intel_pstate/no_turbo")
+        if no_turbo is not None:
+            boost = 0 if no_turbo else 1
+    return freqs, sorted(govs), (bool(boost) if boost is not None else None)
+
+
+def cpu_load_details(state, proc_root=None, sys_root=None):
+    """Per-core load %, user/sys/iowait split, load average, clock speeds and top processes."""
+    p_root = PROC if proc_root is None else proc_root
+    c_root = (SYS if sys_root is None else sys_root) / "devices/system/cpu"
+    rows = _cpu_stat_rows(read(p_root / "stat"))
+    prev = state.setdefault("cpu_stat", {})
+    cores = []
+    breakdown = None
+    for name, vals in rows.items():
+        old = prev.get(name)
+        if old and sum(vals) > sum(old):
+            delta = [vals[i] - old[i] for i in range(len(vals))]
+            total = sum(delta)
+            idle = delta[3] + (delta[4] if len(delta) > 4 else 0)
+            busy = max(0.0, min(100.0, (1.0 - idle / total) * 100.0))
+            if name == "cpu":
+                user_pct = (delta[0] + delta[1]) / total * 100.0
+                sys_pct = delta[2] / total * 100.0
+                iowait_pct = (delta[4] if len(delta) > 4 else 0) / total * 100.0
+                breakdown = {"user": user_pct, "system": sys_pct, "iowait": iowait_pct}
+            else:
+                cores.append((_sensor_index(Path(name)), busy))
+        elif name != "cpu":
+            cores.append((_sensor_index(Path(name)), None))
+    state["cpu_stat"] = rows
+    cores.sort(key=lambda item: item[0])
+    load_text = read(p_root / "loadavg") or ""
+    load_avg = load_text.split()[:3] if load_text else []
+    freqs, govs, boost = _cpu_frequencies(c_root)
+    procs = top_cpu_processes(state.setdefault("cpu_proc", {}), proc_root=p_root)
     return {
+        "cores": [pct for _, pct in cores],
+        "breakdown": breakdown,
+        "load_avg": load_avg,
+        "avg_mhz": sum(freqs) / len(freqs) if freqs else None,
+        "max_mhz": max(freqs) if freqs else None,
+        "governor": ", ".join(govs) if govs else None,
+        "boost": boost,
+        "processes": procs,
+    }
+def memory_details(proc_root=None):
+    """Detailed RAM & swap breakdown from /proc/meminfo plus top RSS processes."""
+    root = PROC if proc_root is None else proc_root
+    values = {}
+    for line in (read(root / "meminfo") or "").splitlines():
+        key, _, rest = line.partition(":")
+        parts = rest.split()
+        if parts:
+            try:
+                values[key] = int(parts[0]) / 1_048_576.0
+            except ValueError:
+                pass
+    if "MemTotal" not in values or "MemAvailable" not in values:
+        return None
+    total = values["MemTotal"]
+    avail = values["MemAvailable"]
+    free = values.get("MemFree", 0.0)
+    cached = values.get("Cached", 0.0) + values.get("SReclaimable", 0.0)
+    buffers = values.get("Buffers", 0.0)
+    slab = values.get("Slab", 0.0)
+    swap_total = values.get("SwapTotal", 0.0)
+    swap_free = values.get("SwapFree", 0.0)
+    swaps = read(root / "swaps") or ""
+    zram = "zram" in swaps
+    return {
+        "total": total,
+        "used": max(0.0, total - avail),
+        "available": avail,
+        "free": free,
+        "cached": cached,
+        "buffers": buffers,
+        "slab": slab,
+        "swap_total": swap_total,
+        "swap_used": max(0.0, swap_total - swap_free),
+        "zram": zram,
+        "processes": top_memory_processes(proc_root=root),
+    }
+def _bat_wh(bat, key):
+    energy = read_int(bat / f"energy_{key}")
+    if energy is not None:
+        return energy / 1_000_000.0
+    charge = read_int(bat / f"charge_{key}")
+    volts = read_int(bat / "voltage_now") or read_int(bat / "voltage_min_design")
+    if charge is not None and volts is not None:
+        return (charge * volts) / 1_000_000_000_000.0
+    return None
+
+
+def battery_details():
+    """Detailed hardware/energy specs for the primary battery."""
+    bats = batteries()
+    if not bats:
+        return None
+    bat = bats[0]
+    volts = read_int(bat / "voltage_now")
+    temp = read_int(bat / "temp")
+    return {
+        "name": bat.name,
+        "energy_now": _bat_wh(bat, "now"),
+        "energy_full": _bat_wh(bat, "full"),
+        "energy_design": _bat_wh(bat, "full_design"),
+        "voltage": volts / 1_000_000.0 if volts is not None else None,
+        "temp": temp / 10.0 if temp is not None else None,
+        "manufacturer": read(bat / "manufacturer"),
+        "model": read(bat / "model_name"),
+        "technology": read(bat / "technology"),
+    }
+def _rapl_package_watts(state, sys_root):
+    energy = read_int(sys_root / "class/powercap/intel-rapl:0/energy_uj")
+    if energy is None:
+        return None
+    now = time.monotonic()
+    prev = state.get("rapl")
+    state["rapl"] = (energy, now)
+    if not prev:
+        return None
+    prev_energy, prev_time = prev
+    dt = now - prev_time
+    if dt <= 0 or energy < prev_energy:
+        return None
+    return (energy - prev_energy) / 1_000_000.0 / dt
+
+
+def _hwmon_cpu_watts(sys_root):
+    for hw in sorted((sys_root / "class/hwmon").glob("hwmon*")):
+        if read(hw / "name") in ("k10temp", "zenpower", "amd_energy"):
+            for name in ("power1_average", "power1_input"):
+                uw = read_int(hw / name)
+                if uw is not None:
+                    return uw / 1_000_000.0
+    return None
+
+
+def power_details(state, sys_root=None):
+    """Reads CPU package power if exposed to the current user (never requires root)."""
+    root = SYS if sys_root is None else sys_root
+    cpu_watts = _rapl_package_watts(state, root)
+    if cpu_watts is None:
+        cpu_watts = _hwmon_cpu_watts(root)
+    return {"cpu_watts": cpu_watts}
+def detail_snapshot(keys, state):
+    """Collects detailed telemetry only for currently open sub-windows."""
+    if not keys:
+        return {}
+    details = {}
+    if "cpu_temp" in keys:
+        details["cpu_temp"] = cpu_temp_details()
+    if "cpu_use" in keys:
+        details["cpu_use"] = cpu_load_details(state)
+    if "memory" in keys:
+        details["memory"] = memory_details()
+    if "battery" in keys:
+        details["battery"] = battery_details()
+    if "watts" in keys:
+        details["watts"] = power_details(state)
+    return details
+def snapshot(meter, watcher=None, gpu=None, detail_keys=None, detail_state=None):
+    data = {
         "cpu_temp": cpu_temperature(), "cpu_use": meter.percent(), "memory": memory_info(),
         "gpu_temp": gpu.reading() if gpu else ("none", None),
         "fans": fan_speeds() or (watcher.speeds() if watcher else []), "battery": battery_info(), "ac": on_ac(), "charge": charge_info(),
@@ -1068,6 +1394,9 @@ def snapshot(meter, watcher=None, gpu=None):
         "toggles": toggle_info(), "backlight": backlight_info(), "keyboard": keyboard_info(),
         "display": display_info(), "nvidia": nvidia_state(),
     }
+    if detail_keys:
+        data["details"] = detail_snapshot(detail_keys, detail_state if detail_state is not None else {})
+    return data
 
 
 # ------------------------------------------------------------------- PCI device names
@@ -1936,8 +2265,18 @@ menu menuitem:hover { background-color: @loq_accent; color: @loq_on_accent; }
 """
 
 
+# CSS: Clickable Dashboard cards and detail sub-windows.
+RULES_SUBWINDOW = """\
+window.loq .card-clickable {
+  transition: border-color 150ms ease, background-color 150ms ease; }
+window.loq .card-clickable.card-hover {
+  border-color: alpha(@loq_accent, 0.72);
+  background-color: alpha(@loq_surface, 0.78); }
+window.loq.subwin .card { padding: 14px; border-radius: 16px; }
+window.loq.subwin button { padding: 7px 10px; font-size: 12px; }
+"""
 RULES = ("\n" + RULES_WINDOW + RULES_BUTTONS + RULES_BARS_TABS
-         + RULES_SMART_SWITCH + RULES_SWITCH + RULES_MENU)
+         + RULES_SMART_SWITCH + RULES_SWITCH + RULES_MENU + RULES_SUBWINDOW)
 
 
 def theme_colors(theme_text):
@@ -4177,6 +4516,687 @@ class EventsMixin:
         return False
 
 
+# -------------------------------------------------- Dashboard sub-windows: Cairo sparkline
+
+class SparklineWidget:
+    """Rolling line-and-area chart drawn in Cairo using the card's MeterArt colour."""
+
+    def __init__(self, ui, color, fixed_range=None, unit=""):
+        self.ui = ui
+        self.color = color
+        self.fixed_range = fixed_range
+        self.unit = unit
+        self.values = []
+        self.area = ui.Gtk.DrawingArea()
+        self.area.set_size_request(-1, 86)
+        self.area.set_hexpand(True)
+        self.area.connect("draw", self.on_draw)
+
+    def set_series(self, values, color=None):
+        self.values = list(values)
+        if color is not None:
+            self.color = color
+        self.area.queue_draw()
+
+    def on_draw(self, area, cr):
+        guarded("sparkline draw", self.paint, area, cr)
+        return False
+
+    def paint(self, area, cr):
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        if w < 10 or h < 10:
+            return
+        ink = area.get_style_context().get_color(self.ui.Gtk.StateFlags.NORMAL)
+        ir, ig, ib = ink.red, ink.green, ink.blue
+        meter_rounded(cr, 0.5, 0.5, w - 1, h - 1, 10)
+        cr.set_source_rgba(ir, ig, ib, 0.04)
+        cr.fill_preserve()
+        cr.set_source_rgba(ir, ig, ib, 0.10)
+        cr.set_line_width(1)
+        cr.stroke()
+        if not self.values:
+            return
+        pad_x, pad_y = 10, 12
+        lo, hi = self._bounds()
+        span = max(1e-6, hi - lo)
+        pts = self._points(w - 2 * pad_x, h - 2 * pad_y, pad_x, pad_y, lo, span)
+        self._draw_guides(cr, w, pad_x, pad_y, h - 2 * pad_y, (ir, ig, ib))
+        self._draw_curve(cr, pts, h - pad_y)
+        self._draw_bounds_text(cr, w, pad_x, h, lo, hi, (ir, ig, ib))
+
+    def _bounds(self):
+        if self.fixed_range:
+            lo, hi = self.fixed_range
+            return min(lo, min(self.values)), max(hi, max(self.values))
+        lo, hi = min(self.values), max(self.values)
+        pad = max(1.0, (hi - lo) * 0.15)
+        return max(0.0, lo - pad), hi + pad
+
+    def _points(self, gw, gh, px, py, lo, span):
+        n = len(self.values)
+        if n == 1:
+            y = py + gh * (1.0 - (self.values[0] - lo) / span)
+            return [(px, y), (px + gw, y)]
+        return [(px + gw * i / (n - 1), py + gh * (1.0 - (v - lo) / span))
+                for i, v in enumerate(self.values)]
+
+    def _draw_guides(self, cr, w, px, py, gh, ink):
+        cr.set_source_rgba(*ink, 0.10)
+        cr.set_line_width(1)
+        cr.set_dash([3, 4])
+        for frac in (0.25, 0.5, 0.75):
+            y = round(py + gh * frac) + 0.5
+            cr.move_to(px, y)
+            cr.line_to(w - px, y)
+            cr.stroke()
+        cr.set_dash([])
+
+    def _draw_curve(self, cr, pts, base_y):
+        import cairo
+        r, g, b = self.color
+        cr.new_path()
+        cr.move_to(pts[0][0], pts[0][1])
+        for x, y in pts[1:]:
+            cr.line_to(x, y)
+        cr.line_to(pts[-1][0], base_y)
+        cr.line_to(pts[0][0], base_y)
+        cr.close_path()
+        grad = cairo.LinearGradient(0, min(y for _, y in pts), 0, base_y)
+        grad.add_color_stop_rgba(0, r, g, b, 0.32)
+        grad.add_color_stop_rgba(1, r, g, b, 0.02)
+        cr.set_source(grad)
+        cr.fill()
+        cr.new_path()
+        cr.move_to(pts[0][0], pts[0][1])
+        for x, y in pts[1:]:
+            cr.line_to(x, y)
+        cr.set_source_rgb(r, g, b)
+        cr.set_line_width(2.2)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.stroke()
+        lx, ly = pts[-1]
+        cr.set_source_rgba(r, g, b, 0.30)
+        cr.arc(lx, ly, 5.5, 0, 2 * math.pi)
+        cr.fill()
+        cr.set_source_rgb(r, g, b)
+        cr.arc(lx, ly, 3.0, 0, 2 * math.pi)
+        cr.fill()
+
+    def _draw_bounds_text(self, cr, w, px, h, lo, hi, ink):
+        cr.set_source_rgba(*ink, 0.45)
+        cr.set_font_size(10)
+        cr.move_to(px + 2, 13)
+        cr.show_text(f"{hi:.0f}{self.unit}")
+        cr.move_to(px + 2, h - 5)
+        cr.show_text(f"{lo:.0f}{self.unit}")
+# -------------------------------------------------- Dashboard sub-windows: per-core bars
+
+class CoreBarsWidget:
+    """Compact grid of per-CPU usage bars drawn in Cairo."""
+
+    def __init__(self, ui, color=METER_LOAD):
+        self.ui = ui
+        self.color = color
+        self.cores = []
+        self.area = ui.Gtk.DrawingArea()
+        self.area.set_size_request(-1, 64)
+        self.area.set_hexpand(True)
+        self.area.connect("draw", self.on_draw)
+
+    def set_cores(self, cores):
+        self.cores = list(cores or ())
+        cols = 4 if len(self.cores) >= 8 else max(1, min(4, len(self.cores)))
+        rows = max(1, math.ceil(len(self.cores) / max(1, cols)))
+        self.area.set_size_request(-1, max(36, rows * 28 + 8))
+        self.area.queue_draw()
+
+    def on_draw(self, area, cr):
+        guarded("core bars draw", self.paint, area, cr)
+        return False
+
+    def paint(self, area, cr):
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        if w < 20 or not self.cores:
+            return
+        ink = area.get_style_context().get_color(self.ui.Gtk.StateFlags.NORMAL)
+        ir, ig, ib = ink.red, ink.green, ink.blue
+        n = len(self.cores)
+        cols = 4 if n >= 8 else max(1, n)
+        rows = math.ceil(n / cols)
+        gap_x, gap_y = 10, 8
+        cell_w = (w - gap_x * (cols - 1)) / cols
+        cell_h = (h - gap_y * (rows - 1)) / rows
+        bar_h = min(8.0, max(5.0, cell_h * 0.34))
+        for idx, pct in enumerate(self.cores):
+            col, row = idx % cols, idx // cols
+            x = col * (cell_w + gap_x)
+            y = row * (cell_h + gap_y)
+            cr.set_source_rgba(ir, ig, ib, 0.72)
+            cr.set_font_size(10.5)
+            cr.move_to(x, y + 10)
+            cr.show_text(f"C{idx}")
+            val_text = "…" if pct is None else f"{pct:.0f}%"
+            ext = cr.text_extents(val_text)
+            cr.set_source_rgba(ir, ig, ib, 0.85)
+            cr.move_to(x + cell_w - ext.width, y + 10)
+            cr.show_text(val_text)
+            by = y + 14
+            meter_rounded(cr, x, by, cell_w, bar_h, bar_h / 2)
+            cr.set_source_rgba(ir, ig, ib, 0.14)
+            cr.fill()
+            frac = 0.0 if pct is None else meter_clamp(pct / 100.0)
+            fill_w = max(bar_h if frac > 0.01 else 0.0, cell_w * frac)
+            if fill_w > 0:
+                meter_rounded(cr, x, by, min(cell_w, fill_w), bar_h, bar_h / 2)
+                cr.set_source_rgb(*self.color)
+                cr.fill()
+# -------------------------------------------------- Dashboard sub-windows: shared helpers
+
+SUBWINDOW_TITLES = {
+    "cpu_temp": "CPU Temperature",
+    "cpu_use": "CPU Load",
+    "memory": "Memory",
+    "battery": "Battery",
+    "watts": "Battery Power",
+}
+
+
+def subwin_color(key, value=None):
+    if key == "cpu_temp":
+        return meter_ramp(METER_TEMP_STOPS, temp_level(value)) if value is not None else METER_TEMP_STOPS[0][1]
+    if key == "cpu_use":
+        return METER_LOAD
+    if key == "memory":
+        return METER_MEMORY_LIGHT
+    if key == "battery":
+        return battery_tint(0.8 if value is None else value / 100.0)
+    return METER_POWER_LIGHT
+
+
+def subwin_summary_text(summary, fmt="{:.0f}", unit=""):
+    if not summary:
+        return "Min —  ·  Avg —  ·  Max —"
+    _, lo, avg, hi = summary
+    return f"Min {fmt.format(lo)}{unit}  ·  Avg {fmt.format(avg)}{unit}  ·  Max {fmt.format(hi)}{unit}"
+
+
+def subwin_fill_grid(ui, grid, rows):
+    for child in grid.get_children():
+        grid.remove(child)
+    if not rows:
+        grid.attach(ui.label("No data available.", "muted"), 0, 0, 2, 1)
+        grid.show_all()
+        return
+    for line, (label, value) in enumerate(rows):
+        name = ui.label(label, "muted")
+        name.set_width_chars(20)
+        name.set_valign(ui.Gtk.Align.START)
+        val = ui.label(value)
+        val.set_xalign(1)
+        val.set_hexpand(True)
+        val.set_selectable(True)
+        grid.attach(name, 0, line, 1, 1)
+        grid.attach(val, 1, line, 1, 1)
+    grid.show_all()
+
+
+class WrapChoice:
+    """Grid-wrapped row of choice buttons (max 3 per row) for narrow sub-windows."""
+
+    def __init__(self, ui, on_pick, columns=3):
+        self.ui, self.on_pick, self.columns = ui, on_pick, columns
+        self.box = ui.Gtk.Grid()
+        self.box.set_column_spacing(8)
+        self.box.set_row_spacing(8)
+        self.box.set_column_homogeneous(True)
+        self.options, self.buttons = None, {}
+
+    def update(self, options, active, tips=None):
+        options = list(options)
+        if options != self.options:
+            for child in self.box.get_children():
+                child.destroy()
+            self.options, self.buttons = options, {}
+            for idx, (value, label) in enumerate(options):
+                button = self.ui.Gtk.Button(label=label)
+                button.connect("clicked", lambda _w, v=value: self.on_pick(v))
+                button.set_sensitive(not self.ui.busy)
+                self.box.attach(button, idx % self.columns, idx // self.columns, 1, 1)
+                self.buttons[value] = button
+                self.ui.actions.append(button)
+            self.box.show_all()
+        for value, button in self.buttons.items():
+            button.set_tooltip_text((tips or {}).get(value))
+            self.ui.flag(button, "active", value == active)
+# -------------------------------------------------- Dashboard sub-window: CPU temperature
+
+class SubCpuTempMixin:
+    """CPU Temperature sub-window builder and live updater."""
+
+    def build_sub_cpu_temp(self, body):
+        hero = self.subwin_hero_card(body, "cpu_temp", (30, 100), "°C")
+        fans_card = self.card(body, "Cooling & fans")
+        fans_grid = self.subwin_grid(fans_card)
+        sensors_card = self.card(body, "Thermal sensors")
+        sensors_grid = self.subwin_grid(sensors_card)
+        action_card = self.card(body, "Cooling & performance mode")
+        profile_row = WrapChoice(self, lambda v: self.act(lambda: set_profile(v)))
+        self.add(action_card, profile_row.box)
+        return {
+            **hero,
+            "fans_grid": fans_grid,
+            "sensors_grid": sensors_grid,
+            "action_card": action_card,
+            "profile_row": profile_row,
+        }
+
+    def update_sub_cpu_temp(self, view, data, history):
+        temp = data.get("cpu_temp")
+        view["value"].set_text("n/a" if temp is None else f"{temp:.1f} °C")
+        view["pill"].set_text(temp_word(temp))
+        view["summary"].set_text(subwin_summary_text(history.summary("cpu_temp"), "{:.0f}", " °C"))
+        view["spark"].set_series(history.series("cpu_temp"), subwin_color("cpu_temp", temp))
+
+        fans = data.get("fans") or []
+        state, gpu = data.get("gpu_temp") or ("none", None)
+        gpu_words = {"sleep": "Sleeping", "off": "Off"}
+        fan_rows = []
+        if len(fans) == 1:
+            fan_rows.append(("Fan speed", f"{fans[0]} RPM"))
+        else:
+            fan_rows.append(("CPU fan", f"{fans[0]} RPM" if len(fans) > 0 else "n/a"))
+            fan_rows.append(("GPU fan", f"{fans[1]} RPM" if len(fans) > 1 else "n/a"))
+        fan_rows.append(("GPU temperature", f"{gpu:.0f} °C" if state == "ok" else gpu_words.get(state, "n/a")))
+        subwin_fill_grid(self, view["fans_grid"], fan_rows)
+
+        sensors = (data.get("details") or {}).get("cpu_temp")
+        if sensors is None:
+            sensor_rows = [("Sensors", "Reading…")]
+        else:
+            sensor_rows = []
+            for item in sensors:
+                extra = f" (crit {item['crit']:.0f}°C)" if item.get("crit") else ""
+                sensor_rows.append((f"{item['chip']} · {item['label']}", f"{item['temp']:.1f} °C{extra}"))
+        subwin_fill_grid(self, view["sensors_grid"], sensor_rows)
+
+        profile = data.get("profile")
+        self.visible(view["action_card"], profile is not None)
+        if profile:
+            source = "battery" if data.get("ac") is False else "ac"
+            usable = usable_profiles(profile["options"], source)
+            view["profile_row"].update([(p, PROFILE_LABELS.get(p, p)) for p in usable],
+                                         profile["active"], PROFILE_HELP)
+# -------------------------------------------------- Dashboard sub-window: CPU load
+
+class SubCpuLoadMixin:
+    """CPU Load sub-window builder and live updater."""
+
+    def build_sub_cpu_load(self, body):
+        hero = self.subwin_hero_card(body, "cpu_use", (0, 100), "%")
+        exec_card = self.card(body, "Clocks & load")
+        exec_grid = self.subwin_grid(exec_card)
+        cores_card = self.card(body, "Per-core usage")
+        core_bars = CoreBarsWidget(self)
+        self.add(cores_card, core_bars.area)
+        procs_card = self.card(body, "Top CPU processes")
+        procs_grid = self.subwin_grid(procs_card)
+        action_card = self.card(body, "Performance mode")
+        profile_row = WrapChoice(self, lambda v: self.act(lambda: set_profile(v)))
+        self.add(action_card, profile_row.box)
+        return {
+            **hero,
+            "exec_grid": exec_grid,
+            "core_bars": core_bars,
+            "procs_grid": procs_grid,
+            "action_card": action_card,
+            "profile_row": profile_row,
+        }
+
+    def update_sub_cpu_load(self, view, data, history):
+        use = data.get("cpu_use")
+        view["value"].set_text("…" if use is None else f"{use:.1f} %")
+        view["pill"].set_text(load_word(use))
+        view["summary"].set_text(subwin_summary_text(history.summary("cpu_use"), "{:.0f}", "%"))
+        view["spark"].set_series(history.series("cpu_use"), subwin_color("cpu_use"))
+
+        detail = (data.get("details") or {}).get("cpu_use")
+        if detail is None:
+            subwin_fill_grid(self, view["exec_grid"], [("Status", "Reading…")])
+            subwin_fill_grid(self, view["procs_grid"], [("Processes", "Sampling…")])
+        else:
+            exec_rows = []
+            if detail.get("load_avg"):
+                exec_rows.append(("Load avg (1m / 5m / 15m)", "  /  ".join(detail["load_avg"])))
+            if detail.get("avg_mhz") is not None:
+                exec_rows.append(("Clock (avg / max)",
+                                  f"{detail['avg_mhz'] / 1000:.2f} / {detail['max_mhz'] / 1000:.2f} GHz"))
+            if detail.get("breakdown"):
+                bd = detail["breakdown"]
+                exec_rows.append(("CPU time split",
+                                  f"User {bd['user']:.1f}% · Sys {bd['system']:.1f}% · I/O {bd['iowait']:.1f}%"))
+            if detail.get("governor"):
+                exec_rows.append(("Governor", detail["governor"]))
+            if detail.get("boost") is not None:
+                exec_rows.append(("CPU turbo / boost", "Enabled" if detail["boost"] else "Disabled"))
+            subwin_fill_grid(self, view["exec_grid"], exec_rows)
+            view["core_bars"].set_cores(detail.get("cores"))
+            procs = detail.get("processes") or []
+            proc_rows = [(f"{p['name']} (PID {p['pid']})", f"{p['pct']:.1f}%") for p in procs]
+            subwin_fill_grid(self, view["procs_grid"], proc_rows or [("Processes", "Idle (< 0.1%)")])
+
+        profile = data.get("profile")
+        self.visible(view["action_card"], profile is not None)
+        if profile:
+            source = "battery" if data.get("ac") is False else "ac"
+            usable = usable_profiles(profile["options"], source)
+            view["profile_row"].update([(p, PROFILE_LABELS.get(p, p)) for p in usable],
+                                         profile["active"], PROFILE_HELP)
+# -------------------------------------------------- Dashboard sub-window: memory
+
+class SubMemoryMixin:
+    """Memory sub-window builder and live updater."""
+
+    def build_sub_memory(self, body):
+        hero = self.subwin_hero_card(body, "memory", (0, 100), "%")
+        mem_card = self.card(body, "Memory breakdown")
+        mem_grid = self.subwin_grid(mem_card)
+        procs_card = self.card(body, "Top memory processes")
+        procs_grid = self.subwin_grid(procs_card)
+        hw_card = self.card(body, "Hardware modules")
+        hw_note = self.add(hw_card, self.label("Inspect physical RAM sticks & speeds (asks for password).", "muted"))
+        hw_btn = self.add(hw_card, self.button("Read memory modules", self.read_memory_modules))
+        return {
+            **hero,
+            "mem_grid": mem_grid,
+            "procs_grid": procs_grid,
+            "hw_note": hw_note,
+            "hw_btn": hw_btn,
+        }
+
+    def update_sub_memory(self, view, data, history):
+        mem = data.get("memory")
+        if mem:
+            used, total = mem
+            pct = used / total * 100.0
+            view["value"].set_text(f"{pct:.1f} %")
+            view["pill"].set_text(f"{used:.1f} / {total:.1f} GiB")
+        else:
+            view["value"].set_text("n/a")
+            view["pill"].set_text("No reading")
+        view["summary"].set_text(subwin_summary_text(history.summary("memory"), "{:.0f}", "%"))
+        view["spark"].set_series(history.series("memory"), subwin_color("memory"))
+
+        detail = (data.get("details") or {}).get("memory")
+        if detail is None:
+            subwin_fill_grid(self, view["mem_grid"], [("Status", "Reading…")])
+            subwin_fill_grid(self, view["procs_grid"], [("Processes", "Reading…")])
+        else:
+            swap_note = " (ZRAM)" if detail["zram"] else ""
+            rows = [
+                ("Used (apps & active)", f"{detail['used']:.2f} GiB"),
+                ("Available", f"{detail['available']:.2f} GiB"),
+                ("Page cache & reclaimable", f"{detail['cached']:.2f} GiB"),
+                ("Buffers / Kernel slab", f"{detail['buffers']:.2f} / {detail['slab']:.2f} GiB"),
+                ("Free (unallocated)", f"{detail['free']:.2f} GiB"),
+                (f"Swap{swap_note}",
+                 f"{detail['swap_used']:.2f} / {detail['swap_total']:.2f} GiB"
+                 if detail["swap_total"] > 0 else "Disabled"),
+            ]
+            subwin_fill_grid(self, view["mem_grid"], rows)
+            procs = detail.get("processes") or []
+            proc_rows = [(f"{p['name']} (PID {p['pid']})",
+                          f"{p['mib'] / 1024:.2f} GiB" if p["mib"] >= 1024 else f"{p['mib']:.0f} MiB")
+                         for p in procs]
+            subwin_fill_grid(self, view["procs_grid"], proc_rows)
+
+        modules = self.sys_extra.get("modules")
+        if modules:
+            view["hw_note"].set_text("\n".join(f"{k.strip()}: {v}" for k, v in modules[1]))
+# -------------------------------------------------- Dashboard sub-window: battery
+
+class SubBatteryMixin:
+    """Battery sub-window builder and live updater."""
+
+    def build_sub_battery(self, body):
+        hero = self.subwin_hero_card(body, "battery", (0, 100), "%")
+        info_card = self.card(body, "Health & hardware")
+        info_grid = self.subwin_grid(info_card)
+        charge_card = self.card(body, "Battery charging")
+        charge_row = Choice(self, lambda v: self.act(lambda: set_charge(v)))
+        self.add(charge_card, charge_row.box)
+        charge_note = self.add(charge_card, self.label("", "muted"))
+        idle_card = self.card(body, "Sleep & idle timer (hypridle)")
+        idle_row = Choice(self, lambda v: self.act(lambda: set_idle(v)))
+        self.add(idle_card, idle_row.box)
+        idle_note = self.add(idle_card, self.label("", "muted"))
+        return {
+            **hero,
+            "info_grid": info_grid,
+            "charge_card": charge_card,
+            "charge_row": charge_row,
+            "charge_note": charge_note,
+            "idle_card": idle_card,
+            "idle_row": idle_row,
+            "idle_note": idle_note,
+        }
+
+    def update_sub_battery(self, view, data, history):
+        bat = data.get("battery")
+        cap = bat.get("capacity") if bat else None
+        view["value"].set_text("n/a" if cap is None else f"{cap}%")
+        view["pill"].set_text(battery_words(bat) if bat else "No battery")
+        view["summary"].set_text(subwin_summary_text(history.summary("battery"), "{:.0f}", "%"))
+        view["spark"].set_series(history.series("battery"), subwin_color("battery", cap))
+
+        detail = (data.get("details") or {}).get("battery")
+        rows = []
+        if bat:
+            rows.append(("Status", bat["status"]))
+            if bat["status"] == "Charging":
+                approx = "~" if bat.get("stop_approx") else ""
+                rows.append(("Charge limit", f"{approx}{bat['stop']}%"))
+            if bat.get("health") is not None:
+                rows.append(("Battery health", f"{bat['health']:.1f}%"))
+            if bat.get("cycles") is not None:
+                rows.append(("Charge cycles", str(bat["cycles"])))
+        if detail:
+            if detail.get("energy_now") is not None:
+                rows.append(("Current energy", f"{detail['energy_now']:.1f} Wh"))
+            if detail.get("energy_full") is not None and detail.get("energy_design") is not None:
+                rows.append(("Full / design capacity",
+                             f"{detail['energy_full']:.1f} / {detail['energy_design']:.1f} Wh"))
+            if detail.get("voltage") is not None:
+                rows.append(("Voltage", f"{detail['voltage']:.2f} V"))
+            if detail.get("temp") is not None:
+                rows.append(("Battery temperature", f"{detail['temp']:.1f} °C"))
+            hw_name = " ".join(p for p in (detail.get("manufacturer"), detail.get("model"),
+                                          detail.get("technology")) if p)
+            if hw_name:
+                rows.append(("Hardware", hw_name))
+        subwin_fill_grid(self, view["info_grid"], rows)
+
+        charge = data.get("charge")
+        if charge:
+            view["charge_row"].update([(c, CHARGE_LABELS[c]) for c in charge["options"]], charge["active"])
+            view["charge_note"].set_text(charge_note(charge, bat, data.get("ac")))
+        else:
+            view["charge_row"].update([], None)
+            view["charge_note"].set_text("Not available. Check that ideapad_laptop is loaded.")
+
+        idle = data.get("idle")
+        self.visible(view["idle_card"], idle is not None)
+        if idle:
+            view["idle_row"].update([(k, v[0]) for k, v in IDLE_PRESETS.items()], idle["active"])
+            view["idle_note"].set_text(idle["note"])
+# -------------------------------------------------- Dashboard sub-window: battery power
+
+class SubPowerMixin:
+    """Battery Power sub-window builder and live updater."""
+
+    def build_sub_power(self, body):
+        hero = self.subwin_hero_card(body, "watts", None, " W")
+        drain_card = self.card(body, "Power drain breakdown")
+        drain_grid = self.subwin_grid(drain_card)
+        rate_card = self.card(body, "Screen refresh rate")
+        rate_row = Choice(self, lambda r: self.act(lambda: set_refresh(r)))
+        self.add(rate_card, rate_row.box)
+        preset_card = self.card(body, "Quick power presets")
+        preset_row = WrapChoice(self, lambda k: self.act(lambda: apply_preset(k)), columns=2)
+        self.add(preset_card, preset_row.box)
+        return {
+            **hero,
+            "drain_grid": drain_grid,
+            "rate_card": rate_card,
+            "rate_row": rate_row,
+            "preset_card": preset_card,
+            "preset_row": preset_row,
+        }
+
+    def update_sub_power(self, view, data, history):
+        bat = data.get("battery")
+        watts = bat.get("watts") if bat else None
+        status = bat.get("status") if bat else None
+        view["value"].set_text("n/a" if watts is None else f"{watts:.1f} W")
+        view["pill"].set_text(status or "No reading")
+        view["summary"].set_text(subwin_summary_text(history.summary("watts"), "{:.1f}", " W"))
+        view["spark"].set_series(history.series("watts"), subwin_color("watts"))
+
+        detail = (data.get("details") or {}).get("watts") or {}
+        cpu_w = detail.get("cpu_watts")
+        nvidia_map = {"active": "Awake (drawing power)", "suspended": "Sleeping (D3cold)",
+                      "off": "Off / not detected"}
+        nv_state = data.get("nvidia")
+        rows = [("Battery rate", f"{watts:.1f} W ({status})" if watts is not None else "n/a")]
+        if bat and bat.get("hours") is not None:
+            est = hours_text(bat["hours"])
+            if est:
+                rows.append(("Estimated time", est))
+        rows.append(("CPU package power", f"{cpu_w:.1f} W" if cpu_w is not None else "Unavailable (kernel restricted)"))
+        rows.append(("NVIDIA GPU", nvidia_map.get(nv_state, str(nv_state))))
+        screen = data.get("display")
+        light = data.get("backlight")
+        if screen or light:
+            scr_parts = []
+            if screen and screen.get("active"):
+                scr_parts.append(f"{screen['active']} Hz")
+            if light and light.get("max"):
+                pct = round(light["value"] * 100 / light["max"])
+                scr_parts.append(f"{pct}% brightness")
+            rows.append(("Display", " · ".join(scr_parts) or "n/a"))
+        kb = data.get("keyboard")
+        if kb:
+            rows.append(("Keyboard backlight", "Off" if kb["value"] == 0 else f"Level {kb['value']} / {kb['max']}"))
+        subwin_fill_grid(self, view["drain_grid"], rows)
+
+        self.visible(view["rate_card"], bool(screen and screen.get("options")))
+        if screen and screen.get("options"):
+            view["rate_row"].update([(r, f"{r} Hz") for r in screen["options"]], screen["active"])
+
+        unplugged = data.get("ac") is False
+        preset_opts = [(k, p[0]) for k, p in PRESETS.items() if not (unplugged and k == "boost")]
+        view["preset_row"].update(preset_opts, None)
+# -------------------------------------------------- Dashboard sub-windows: manager
+
+class SubWindowsMixin(SubCpuTempMixin, SubCpuLoadMixin, SubMemoryMixin, SubBatteryMixin, SubPowerMixin):
+    """Opens, closes, pins and updates clickable Dashboard detail sub-windows."""
+
+    SUBWIN_BUILDERS = {
+        "cpu_temp": ("build_sub_cpu_temp", "update_sub_cpu_temp"),
+        "cpu_use": ("build_sub_cpu_load", "update_sub_cpu_load"),
+        "memory": ("build_sub_memory", "update_sub_memory"),
+        "battery": ("build_sub_battery", "update_sub_battery"),
+        "watts": ("build_sub_power", "update_sub_power"),
+    }
+
+    def subwin_hero_card(self, body, key, fixed_range, unit):
+        card = self.card(body, SUBWINDOW_TITLES[key])
+        top = self.Gtk.Box(spacing=8)
+        value = self.label("…", "value")
+        pill = self.label("…", "pill")
+        pill.set_valign(self.Gtk.Align.CENTER)
+        top.pack_start(value, True, True, 0)
+        top.pack_end(pill, False, False, 0)
+        self.add(card, top)
+        summary = self.add(card, self.label("Min —  ·  Avg —  ·  Max —", "muted"))
+        spark = SparklineWidget(self, subwin_color(key), fixed_range=fixed_range, unit=unit)
+        self.add(card, spark.area)
+        return {"value": value, "pill": pill, "summary": summary, "spark": spark}
+
+    def subwin_grid(self, parent):
+        grid = self.Gtk.Grid()
+        grid.set_column_spacing(12)
+        grid.set_row_spacing(6)
+        self.add(parent, grid)
+        return grid
+
+    def open_subwindow(self, key):
+        if key not in self.SUBWIN_BUILDERS:
+            return
+        existing = self.subwindows.get(key)
+        if existing:
+            existing["window"].present()
+            return
+        win = self.Gtk.Window(title=f"LOQ Center — {SUBWINDOW_TITLES[key]}")
+        win.set_transient_for(self.window)
+        win.set_position(self.Gtk.WindowPosition.CENTER_ON_PARENT)
+        win.set_default_size(480, 580)
+        win.get_style_context().add_class("loq")
+        win.get_style_context().add_class("subwin")
+
+        root = self.vbox(10)
+        root.set_border_width(14)
+        win.add(root)
+
+        bar = self.Gtk.Box(spacing=8)
+        bar.pack_start(self.label(SUBWINDOW_TITLES[key], "heading"), True, True, 0)
+        pin_btn = self.Gtk.ToggleButton(label="Pin")
+        pin_btn.set_tooltip_text("Keep this sub-window above other windows")
+        pin_btn.connect("toggled", lambda btn: win.set_keep_above(btn.get_active()))
+        close_btn = self.Gtk.Button(label="Close")
+        close_btn.connect("clicked", lambda _b: win.close())
+        bar.pack_end(close_btn, False, False, 0)
+        bar.pack_end(pin_btn, False, False, 0)
+        root.pack_start(bar, False, False, 0)
+
+        scroller = self.Gtk.ScrolledWindow()
+        body = self.vbox(10)
+        scroller.add(body)
+        slim = SlimScroll(self, scroller)
+        root.pack_start(slim.overlay, True, True, 0)
+
+        builder_name, _ = self.SUBWIN_BUILDERS[key]
+        view = getattr(self, builder_name)(body)
+        view["window"] = win
+        self.subwindows[key] = view
+
+        def on_key(_w, event):
+            if event.keyval == self.Gdk.KEY_Escape:
+                win.close()
+                return True
+            return False
+
+        def on_delete(*_):
+            self.subwindows.pop(key, None)
+            return False
+
+        win.connect("key-press-event", on_key)
+        win.connect("delete-event", on_delete)
+        win.show_all()
+        if self.last_data is not None:
+            self.update_subwindow(key, self.last_data)
+        self.refresh()
+
+    def update_subwindow(self, key, data):
+        view = self.subwindows.get(key)
+        if not view:
+            return
+        _, updater_name = self.SUBWIN_BUILDERS[key]
+        guarded(f"subwindow {key}", getattr(self, updater_name), view, data, self.metric_history)
+
+    def update_subwindows(self, data):
+        for key in list(self.subwindows):
+            self.update_subwindow(key, data)
 class DashboardMixin:
     """Dashboard tab (stats, fans, presets)."""
 
@@ -4199,12 +5219,13 @@ class DashboardMixin:
             box = self.vbox(6)
             box.get_style_context().add_class("card")
             column, line, width = spots.get(key, (index % 3, index // 3, 1))
-            grid.attach(box, column, line, width, 1)
             if key == "fans":
+                grid.attach(box, column, line, width, 1)
                 self.add(box, self.label(title, "muted"))
                 self.build_fan_card(box)
             else:
                 self.build_meter_card(box, key, title)
+                grid.attach(self.clickable_card(key, box), column, line, width, 1)
         card = self.card(page, "One-click presets")
         row = self.Gtk.Box(spacing=8)
         row.set_homogeneous(True)
@@ -4214,6 +5235,33 @@ class DashboardMixin:
             row.pack_start(button, True, True, 0)
             self.preset_buttons[key] = button
         self.add(card, row)
+
+    def clickable_card(self, key, box):
+        """Wraps a dashboard meter card so clicking anywhere on it opens its sub-window."""
+        box.get_style_context().add_class("card-clickable")
+        event_box = self.Gtk.EventBox()
+        event_box.set_visible_window(False)
+        event_box.set_above_child(True)
+        mask = self.Gdk.EventMask
+        event_box.add_events(mask.BUTTON_PRESS_MASK | mask.ENTER_NOTIFY_MASK | mask.LEAVE_NOTIFY_MASK)
+        event_box.add(box)
+
+        def on_realize(widget):
+            win = widget.get_window()
+            if win:
+                win.set_cursor(self.Gdk.Cursor.new_from_name(widget.get_display(), "pointer"))
+
+        def on_press(_w, event):
+            if event.type == self.Gdk.EventType.BUTTON_PRESS and event.button == 1:
+                self.open_subwindow(key)
+                return True
+            return False
+
+        event_box.connect("realize", on_realize)
+        event_box.connect("enter-notify-event", lambda *_: self.flag(box, "card-hover", True) or False)
+        event_box.connect("leave-notify-event", lambda *_: self.flag(box, "card-hover", False) or False)
+        event_box.connect("button-press-event", on_press)
+        return event_box
 
     def build_meter_card(self, box, key, title):
         """A card with its title and status pill on top, the animated picture and the number."""
@@ -4777,6 +5825,8 @@ class SystemMixin:
                 return
             self.sys_extra["modules"] = ("Memory", result)
             self.render_system()
+            if getattr(self, "last_data", None) is not None and hasattr(self, "update_subwindows"):
+                self.update_subwindows(self.last_data)
             self.say("Memory modules read")
 
         if self.busy:
@@ -4843,17 +5893,28 @@ class RefreshMixin:
 
     def refresh(self):
         if self.reading:
+            self.refresh_queued = True
             return
         self.reading = True
+        self.refresh_queued = False
+        keys = tuple(getattr(self, "subwindows", {}).keys())
+        detail_state = getattr(self, "detail_state", None)
 
         def done(data, error):
             self.reading = False
             if error:
                 self.say(error, True)
             else:
+                self.last_data = data
                 self.show_data(data)
+            if getattr(self, "refresh_queued", False):
+                self.refresh_queued = False
+                self.refresh()
 
-        self.background(lambda: snapshot(self.meter, self.fan_watcher, self.gpu_temp), done)
+        self.background(
+            lambda: snapshot(self.meter, self.fan_watcher, self.gpu_temp,
+                             detail_keys=keys, detail_state=detail_state),
+            done)
 
     def stat(self, key, number, unit="", level=None, charging=False, pill=None):
         """Sets one Dashboard card: the number (with a small unit), the picture and the pill.
@@ -4871,6 +5932,8 @@ class RefreshMixin:
     def show_data(self, data):
         for name in self.PANELS:  # each panel on its own: one failing panel cannot hide the rest
             guarded(name, getattr(self, name), data)
+        if hasattr(self, "update_subwindows"):
+            guarded("update_subwindows", self.update_subwindows, data)
 
 
 class ShowDashboardMixin:
@@ -4878,6 +5941,13 @@ class ShowDashboardMixin:
 
     def show_stats(self, data):
         temp, use, memory, battery = (data[k] for k in ("cpu_temp", "cpu_use", "memory", "battery"))
+        history = getattr(self, "metric_history", None)
+        if history is not None:
+            history.push("cpu_temp", temp)
+            history.push("cpu_use", use)
+            history.push("memory", (memory[0] / memory[1] * 100.0) if memory else None)
+            history.push("battery", battery.get("capacity") if battery else None)
+            history.push("watts", battery.get("watts") if battery else None)
         self.stat("cpu_temp", "n/a" if temp is None else f"{temp:.0f}", "" if temp is None else "°C",
                   None if temp is None else temp_level(temp), pill=temp_word(temp))
         self.stat("cpu_use", "…" if use is None else f"{use:.0f}", "" if use is None else "%",
@@ -5075,7 +6145,7 @@ class WindowFitMixin:
 
 class Window(
         WidgetsMixin, ChromeMixin, PluginsMixin, ActionsMixin, ThemeMixin, EventsMixin,
-        WindowFitMixin, DashboardMixin, FanCardMixin, PowerMixin,
+        WindowFitMixin, DashboardMixin, FanCardMixin, SubWindowsMixin, PowerMixin,
         SmartSwitchMixin, SmartSwitchViewMixin, SmartSwitchEventsMixin,
         DisplayMixin, BackgroundPickerMixin, BrightnessMixin,
         GraphicsMixin, GpuModeMixin, SystemMixin,
@@ -5086,6 +6156,11 @@ class Window(
         self.Gtk, self.Gdk, self.GLib = Gtk, Gdk, GLib
         self.busy = False
         self.reading = False
+        self.refresh_queued = False
+        self.last_data = None
+        self.subwindows = {}
+        self.detail_state = {}
+        self.metric_history = MetricHistory()
         self.gpu_current = None  # graphics_state() once it is read
         self.actions = []
         self.meter = CpuMeter()
