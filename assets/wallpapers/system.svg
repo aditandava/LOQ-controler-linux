@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" preserveAspectRatio="xMidYMid slice">
+<title>Circuit board</title>
+<defs>
+<radialGradient id="bg" cx=".75" cy=".4" r=".95"><stop offset="0" stop-color="#0f2f3c"/><stop offset=".6" stop-color="#08141d"/><stop offset="1" stop-color="#03070b"/></radialGradient>
+<radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#35e0c2" stop-opacity=".35"/><stop offset="1" stop-color="#35e0c2" stop-opacity="0"/></radialGradient>
+<linearGradient id="chip" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c3c4b"/><stop offset="1" stop-color="#0b1b25"/></linearGradient>
+</defs>
+<rect width="1600" height="900" fill="url(#bg)"/>
+<ellipse cx="1180" cy="360" rx="520" ry="380" fill="url(#glow)"/>
+<g fill="none" stroke="#35e0c2" stroke-opacity=".16" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M0 150H320L380 210H700"/><path d="M0 260H220L300 340H640"/><path d="M0 560H260L340 480H620"/><path d="M0 700H400L470 630H700"/>
+<path d="M1600 120H1360L1300 180H1040"/><path d="M1600 250H1480L1420 310H1040"/><path d="M1600 640H1400L1340 580H1040"/><path d="M1600 780H1260L1200 720H1040"/>
+<path d="M880 0V120"/><path d="M1000 0V90L1060 150V260"/><path d="M880 900V780"/><path d="M1000 900V810L1060 750V640"/>
+</g>
+<g fill="#35e0c2" fill-opacity=".35"><circle cx="700" cy="210" r="5"/><circle cx="640" cy="340" r="5"/><circle cx="620" cy="480" r="5"/><circle cx="700" cy="630" r="5"/>
+<circle cx="1040" cy="180" r="5"/><circle cx="1040" cy="310" r="5"/><circle cx="1040" cy="580" r="5"/><circle cx="1040" cy="720" r="5"/></g>
+<g transform="translate(720 270)">
+<rect width="300" height="300" rx="26" fill="url(#chip)" stroke="#35e0c2" stroke-opacity=".5" stroke-width="3"/>
+<rect x="60" y="60" width="180" height="180" rx="14" fill="none" stroke="#35e0c2" stroke-opacity=".35" stroke-width="2"/>
+<rect x="105" y="105" width="90" height="90" rx="10" fill="#35e0c2" fill-opacity=".14" stroke="#35e0c2" stroke-opacity=".6" stroke-width="2"/>
+<g stroke="#35e0c2" stroke-opacity=".5" stroke-width="3" stroke-linecap="round">
+<path d="M60 -22V0M110 -22V0M160 -22V0M210 -22V0M260 -22V0"/><path d="M60 300V322M110 300V322M160 300V322M210 300V322M260 300V322"/>
+<path d="M-22 60H0M-22 110H0M-22 160H0M-22 210H0M-22 260H0"/><path d="M300 60H322M300 110H322M300 160H322M300 210H322M300 260H322"/></g>
+</g>
+</svg>

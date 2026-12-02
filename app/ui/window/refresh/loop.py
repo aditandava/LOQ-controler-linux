@@ -1,0 +1,65 @@
+class RefreshMixin:
+    """Periodic refresh. show_data() hands the new data to the show_* mixins."""
+
+    # ---- refresh
+    PANELS = ("show_stats", "show_fans", "show_source", "show_profile", "show_charge", "show_idle",
+              "show_health", "show_screen", "show_light", "show_keyboard", "show_toggles",
+              "show_gpu", "show_auto")
+
+    def spin(self):
+        """Turns the Dashboard fans and meters. Always returns True: GLib removes a timer that
+        returns anything else, and then every animation would stop for good."""
+        guarded("animation timer", self.spin_once)
+        return True
+
+    def spin_once(self):
+        now = time.monotonic()
+        dt = min(now - self.spin_last, 0.25)
+        self.spin_last = now
+        if self.stack.get_visible_child_name() == "dashboard" and self.window.is_visible():
+            # each picture on its own: one broken picture cannot stop the others
+            for item in (*self.fan_wheels, *self.meter_arts):
+                name = f"animation {getattr(item, 'kind', 'fan')} #{id(item) % 10000}"
+                guarded(name, item.step, dt, limit=5)
+
+    def tick(self):
+        guarded("theme check", self.check_theme)
+        guarded("refresh", self.refresh)
+        return True  # keeps the timer alive whatever happened
+
+    def check_theme(self):
+        if self.load_theme():  # the file watcher is normally first; this is the safety net
+            self.notify_theme()
+
+    def refresh(self):
+        if self.reading:
+            return
+        self.reading = True
+
+        def done(data, error):
+            self.reading = False
+            if error:
+                self.say(error, True)
+            else:
+                self.show_data(data)
+
+        self.background(lambda: snapshot(self.meter, self.fan_watcher, self.gpu_temp), done)
+
+    def stat(self, key, number, unit="", level=None, charging=False, pill=None):
+        """Sets one Dashboard card: the number (with a small unit), the picture and the pill.
+
+        `level` is 0 to 1 for the picture, or None when the machine gives no reading."""
+        value, art, pill_label = self.stats[key]
+        text = self.GLib.markup_escape_text(number)
+        if unit:
+            text += f'<span size="small" alpha="65%"> {self.GLib.markup_escape_text(unit)}</span>'
+        value.set_markup(text)
+        art.set_reading(level, charging)
+        if pill is not None:
+            pill_label.set_text(pill)
+
+    def show_data(self, data):
+        for name in self.PANELS:  # each panel on its own: one failing panel cannot hide the rest
+            guarded(name, getattr(self, name), data)
+
+

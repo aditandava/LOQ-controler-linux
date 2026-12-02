@@ -1,0 +1,178 @@
+# Architecture and where to edit
+
+You edit **section files**. `python3 tools/build.py` (or `make build`) joins them into the
+single files that get installed. Never edit the built files; they are overwritten.
+
+| You edit | Built into | Runs as |
+|---|---|---|
+| `app/**`                | `src/loq-center`            | the GTK window, `--status`, `--daemon` (normal user) |
+| `helper/**`           | `src/loq-center-helper`     | root, through `pkexec`, whitelisted actions only |
+| `assets/dev.loqcenter.policy` | `src/dev.loqcenter.policy` | polkit rules for the helper |
+| `assets/wallpapers/*.svg` | embedded in `src/loq-center` as `SCENE_SVG` | the built-in tab wallpapers |
+| `assets/loq-center.dcol`| `src/loq-center.dcol`       | HyDE wallbash theme template |
+| `installer/**.sh`        | `loq_controller_install.sh` | installer / uninstaller |
+| `plugins/rgb/**`        | `plugins/rgb/rgb.py` and `loq_rgb.sh` | optional RGB tab (plugin + udev rules) |
+
+`src/`, `loq_controller_install.sh` and `loq_rgb.sh` are committed on purpose: the installer
+downloads `src/*` from GitHub, and users run the two scripts directly.
+
+Each folder has a `manifest.txt` with the join order. A new section file must be added there
+(the build refuses files that are not listed).
+
+All files of one target share a single namespace after joining: there are no imports between
+section files, and every top-level name must be unique. Order matters only for code that runs on
+load (constants that use other constants, and mixins that must come before their class).
+
+## Small modules
+
+Every section file is kept small on purpose: **one job per file, about 30 lines at most.** A file
+holds one function, one small class, or a few related constants. A change then touches a few lines in
+one place, and a file name tells you what is inside.
+
+- A section that used to be one larger file is now a **folder with the same name** (`helper/gpu/mux.py`
+  became `helper/gpu/mux/`). Its pieces are listed in `manifest.txt` in the same order the old file had.
+- A piece is named after its first definition (`set_mux.py`, `draw_blades.py`, `read_memory.py`).
+- Pieces are cut only between top-level definitions, so every piece compiles on its own (`make check`
+  compiles each one, and runs `bash -n` on each shell piece).
+- Joining the pieces gives the same text as the old file, so `src/loq-center`, `src/loq-center-helper`,
+  `plugins/rgb/rgb.py`, `loq_controller_install.sh` and `loq_rgb.sh` did not change when the code was split.
+- A single function or class that is longer than 30 lines stays in one file, because a class body cannot
+  be cut across files. These are the mixin classes of the window and the RGB tab, a few drawing
+  functions, `helper/main/main.py` and the big cooling functions. Splitting them means a real refactor
+  (several smaller mixins), not just moving text.
+
+**Add a module:** create the file, add one line for it in the folder's `manifest.txt` at the place where
+it must run, and run `make check`. **Split a file that grew:** make a folder with its name, move each
+definition into its own file, list them in the manifest where the old file was, and run `make build`.
+The built files must not change; `git diff --stat` on `src/` should show nothing.
+
+## app/ — LOQ Center
+
+| Path | What it holds |
+|---|---|
+| `core/header.py` | shebang, licence notice, docstring, imports |
+| `core/paths/`, `labels/`, `idle_defaults/` | constants, one small file per group (`ENVYCONTROL` resolves across system PATH) |
+| `core/files.py`, `process/` | `ActionError`, `read`; `log`, `run`, `helper()` (pkexec call) one per file |
+| `core/main.py` | `main()` and CLI flags |
+| `features/battery/` | time left (`estimate/`), battery info (`info/`), charge mode (`charge/`) |
+| `features/sysinfo/` | System tab facts: PCI names (`pci/`), one folder per card (`hardware/`), GPU rows, the whole report, memory modules and NVIDIA memory (`report/`) |
+| `features/idle/` | hypridle process and config (`hypridle/`), sleep timer (`timer/`) |
+| `features/performance/` | what the machine offers (`detect/`), profiles (`profiles/`) |
+| `features/graphics/` | NVIDIA state (`status/`), GPU / MUX switching (`switching/`) |
+| `features/sensors/` | temperature and fans (`thermal/`), GPU temperature (`gpu_temp/`), CPU, memory, `snapshot()` (`system/`) |
+| `features/smart_switch/` | `config/`, `apply.py`, background `daemon/` |
+| `features/*/` | Fn lock and camera, backlight (`brightness/`), display (`display/`), presets (`presets/`) |
+| `ui/theme/` | colours, CSS in `rules/`, `build_css` |
+| `ui/background/` | saved choice (`look/`), built-in scenes, generated art (`art/`), own picture (`picture/`) |
+| `ui/controls/` | `Choice` and `Dropdown` widgets |
+| `ui/fan_wheel/` | speed and colour (`speed/`), casing (`housing/`), glow, blades, trails, airflow and hub (`rotor/`), one whole fan (`drawing/`), animated widget (`widget/`) |
+| `ui/meters/` | the animated Dashboard pictures: shared colours, sizes, maths, drawing helpers and words (`shared/`), one folder per card (`temp/`, `load/`, `memory/`, `battery/`, `power/`), animated widget (`widget/`) |
+| `ui/start_gui.py` | GTK bootstrap |
+| `ui/window/widgets/` | widget builders, title/tab/status rows, plugin loading, the slim animated scrollbar (`slim_scroll/`) |
+| `ui/window/tabs/` | the tabs: `dashboard.py`, `fan_card.py`, `power.py`, `smart_switch/`, `display/`, `graphics/`, `system.py` |
+| `ui/window/refresh/` | periodic refresh (`loop.py`) and the `show_*` methods that fill the tabs |
+| `ui/window/actions.py`, `theme_loader.py`, `events.py` | busy state and background work, CSS loading and following HyDE live, key/close |
+| `ui/window/size.py`, `window.py` | fitting the window to the screen; `class Window(...mixins)` and its constructor |
+
+### Add a new tab
+1. Create `app/ui/window/tabs/mytab.py` with `class MyTabMixin:` and a `build_mytab(self)` method
+   (use `self.page(...)`, `self.card(...)`, `self.add(...)`).
+2. Add `MyTabMixin` to the bases in `ui/window/window.py` and call `self.build_mytab()` where the
+   other pages are built in `Window.__init__`.
+3. For periodic updates, add a `show_mytab(self, data)` method in `ui/window/refresh/` and call it
+   from `show_data` in `refresh/loop.py`.
+4. Put the system access in `app/features/mytab.py`; if it needs root, add an action to
+   `helper/` **and** `assets/dev.loqcenter.policy`.
+5. List the new files in `app/manifest.txt` (feature file before the mixin, mixin before `window.py`).
+
+### Scrolling
+Every tab page is made by `page()` in `ui/window/widgets/basic.py`. It hides GTK's own scrollbar
+(`Gtk.PolicyType.EXTERNAL`: the page still scrolls with wheel, touchpad, keys and Tab focus) and puts
+`SlimScroll` on top (`slim_scroll/`). That is a thin overlay strip on the right edge: a 4 px thumb that fades in
+while the page moves, grows to 8 px and gets a faint track under the pointer, can be dragged, glides when the track is
+clicked and fades out after about a second. Its colours come from `loq_fg` / `loq_accent`, so it follows the theme. It
+is hidden while the page fits the window, and everything is instant when GTK animations are off.
+Inside the folder: `constants.py` (sizes and times), `maths/` (`thumb_geometry` / `value_for_thumb`, tested without a
+display), `widget.py` (`class SlimScroll`) and its parts `animation.py`, `follow.py`, `pointer.py` and `drawing/`.
+
+### Following HyDE live
+`ThemeMixin.watch_theme()` (`ui/window/theme_loader.py`) watches `~/.config/loq-center` with a `Gio` file monitor. When
+`theme.css` or `rgb.json` changes (written in place, swapped in by rename, or written in pieces) it waits 250 ms for the
+writing to stop, reloads the CSS and calls every callback registered with `ui.on_theme_change(callback)`. The 2 s tick
+stays as a fallback and does the same when it sees a new `theme.css`. A plugin that wants to follow the theme registers
+there; the RGB tab does, and polls once a second on a LOQ Center that is too old to have `on_theme_change`.
+
+### Tab wallpapers
+Each tab has its own built-in SVG in `assets/wallpapers/<tab>.svg` (`dashboard`, `power`, `auto`,
+`display`, `graphics`, `system`). `tools/buildlib/wallpapers.py`
+embeds them into the app (the `@generated:wallpapers` line in `app/manifest.txt`). At runtime
+`prepare_scenes()` draws each one to a PNG in `~/.cache/loq-center/` (needs `librsvg`) and
+`Window.apply_scene()` switches the window's `scene-<tab>` CSS class when the tab changes.
+To add a scene for a new tab: add `assets/wallpapers/<page>.svg` and a line in `TAB_SCENES`
+(`app/ui/background/look/`). A tab without a scene (plugin tabs) shows the dashboard one.
+The HyDE wallpaper is no longer used; HyDE is only used for the colour theme.
+
+## helper/ — root helper
+
+| Path | What it holds |
+|---|---|
+| `base/` | imports, constants (`constants/`), `Fail`, `find_bin`, safe read/write (`core/`) |
+| `hardware/` | finding kernel nodes: profile (`profile_nodes/`), fans and `nvidia-smi` (`fan_gpu_nodes/`), memory (`memory_modules/`) |
+| `charge.py`, `power_limits.py` | charge mode, firmware power limits |
+| `fans/` | ACPI calls (`acpi/`), fan control (`control/`) |
+| `cooling/` | save state, CPU and dynamic GPU clock limits (`limit_cpu/`, `limit_gpu/`), apply, restore |
+| `profiles/` | write a profile (`write/`), Max power, Ultra saver, switches |
+| `gpu/` | panel detection (`panel/`), MUX (`mux/`), iGPU (`igpu/`), envycontrol |
+| `main/` | the whitelist of actions (`main.py`) and the entry point (`entry_point.py`) |
+
+Only whitelisted actions in `main/main.py` exist. Add the function in the matching folder (one file per
+function), add a `case` in `main()`, and a polkit action in `assets/dev.loqcenter.policy`.
+
+## installer/ — `loq_controller_install.sh`
+`header.sh`, `lib/` (shell functions), `uninstall.sh`, `deps/` (one file per package manager, Python 3.10+ check in `run.sh`, `pkexec`/`policykit-1` fallback in `apt.sh`, and `acpi_call` + Secure Boot MOK signing in `acpi_call/`, one function per file),
+`app/` (download, install, icon, menu entry), then the HyDE theme, Hyprland hooks (`hyprland_hooks/`, one function per file) and `finish.sh`.
+
+## plugins/rgb — optional RGB tab
+`parts/` holds the plugin, built into `plugins/rgb/rgb.py`; LOQ Center's `load_plugins` calls its
+`register(ui)`. Inside: `base/` (imports, constants, CSS), `device/` (discovery, packet, transport),
+`tab/` (one mixin per card, plus refresh, actions and the mode selector), `state/`, `colors/`, `hyde_sync/`.
+`installer/` is the template for `loq_rgb.sh`, where `@@RULES@@` and `@@PLUGIN@@` are filled in.
+Add a keyboard PID in `70-ite-kbd.rules` *and* in `parts/base/constants.py` (`ITE_PIDS`, in `base/constants/`).
+The rule file's number must stay below 73, because systemd's `73-seat-late.rules` is what turns the
+`uaccess` tag into access for the logged-in user. The installer removes the old `99-` file.
+
+**HyDE sync (Off / Light / Dark):** `assets/loq-center.dcol` sits in HyDE's `wallbash/always/` folder, so HyDE
+re-renders it on every theme, wallpaper and mode change. Its first line runs `rgb.py --hyde-sync` after `theme.css`
+is written. The template writes two shades per keyboard zone, `loq_rgb1..4` and `loq_rgb1..4_alt`; Light takes the
+brighter one (`pick_tone` in `colors/`). Dark takes the hue of the deeper one and makes it rich and darker
+(`DARK_SATURATION`, `DARK_VALUE` in `base/constants/`), because LEDs show pale colours as nearly white.
+Grey themes stay grey. The choice is `hyde_mode` in
+`~/.config/loq-center/rgb.json` (`off`, `light`, `dark`; default `light`; the older `hyde_auto` is still read).
+While synced, the keyboard is Static in those colours (brightness is `hyde_brightness`), the effect, speed,
+zone and profile controls are hidden, and saved profiles are neither used nor changed.
+
+The selector lives in `parts/tab/mode_switch/`: `motion/` (sliding pill maths, colour blending), `icons/`,
+`drawing/` (Cairo), `widget.py` (`class ModeSwitch`) and its parts `animate.py`, `colours.py` and `input.py`. It follows the GTK "enable animations" setting.
+The pill colours are cached (`ModeSwitch.shades`) and re-read only when `theme.css` has changed or LOQ Center says so
+(`reload_colours`, see "Following HyDE live"); a new theme is not shown with a jump, the pill fades from the colours on
+screen to the new ones in `MODE_FADE_SECONDS`, on the same timer as the slide. Nothing needs a reload or a restart.
+
+## tools/ — build and checks
+
+| Path | What it holds |
+|---|---|
+| `build.py` | the command: build, or `--check` |
+| `buildlib/targets.py` | the list of files that are built |
+| `buildlib/join.py` | joins one folder by its `manifest.txt` |
+| `buildlib/wallpapers.py` | the generated wallpaper section |
+| `buildlib/paths.py` | project folder and file mode |
+| `check.py` | what `make check` runs after building |
+
+`docs/LOQ Center file guide.md` lists every file, its size, and what it covers (one row per small module).
+
+## Checks
+`make check` rebuilds, compiles every section, runs `bash -n` on the scripts and on every installer piece, and the 229 unit tests
+in `tests/`. The GTK window itself needs a desktop session: use `make run`.
+
+Tests are in small `tests/test_*.py` files, one subject each. Set-up that several of them share is in
+`tests/case_*.py`; `tests/helpers.py` loads the built programs.
