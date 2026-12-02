@@ -205,7 +205,7 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/window/widgets/slim_scroll/drawing/slim_scroll_drawing_mixin.py` | 33 | 1,346 | Paints the track and the thumb |
 | `ui/window/widgets/slim_scroll/widget.py` | 50 | 2,463 | A scrolled window with the slim scrollbar on top. Put `.overlay` where the page goes |
 | `ui/window/widgets/basic.py` | 57 | 1,756 | Small widget builders and show/hide |
-| `ui/window/widgets/logo.py` | 114 | 4,336 | The LOQ mark beside the title: draws the icon without its background, shows the version on hover and opens the GitHub page on click |
+| `ui/window/widgets/logo.py` | 161 | 6,188 | The LOQ mark beside the title: draws the icon without its background, shows the version on hover and opens the GitHub page on click |
 | `ui/window/widgets/chrome.py` | 26 | 913 | Window frame: title row, tab bar, status line |
 | `ui/window/widgets/plugins.py` | 27 | 1,092 | Plugin loading and plugin CSS |
 | `ui/window/actions.py` | 65 | 2,112 | Background work, busy state, status line and dialogs |

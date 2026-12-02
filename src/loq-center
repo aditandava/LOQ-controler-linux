@@ -3802,6 +3802,43 @@ LOGO_CORE = (0xc7, 0x9b, 0xf0)
 LOGO_RING = (0x1e, 0x1e, 0x2e)
 
 
+LOGO_BROWSERS = ("firefox", "zen-browser", "librewolf", "floorp", "brave", "google-chrome-stable",
+                 "chromium", "vivaldi", "microsoft-edge-stable", "qutebrowser")
+
+
+def page_commands():
+    """The ways to open the project page, best first: the desktop's own opener, then $BROWSER,
+    then any browser found on the machine."""
+    commands = [["xdg-open", REPO_URL], ["gio", "open", REPO_URL]]
+    for entry in os.environ.get("BROWSER", "").split(":"):
+        parts = entry.split()
+        if not parts:
+            continue
+        if any("%s" in part for part in parts):
+            parts = [part.replace("%s", REPO_URL) for part in parts]
+        else:
+            parts.append(REPO_URL)
+        commands.append(parts)
+    commands += [[name, REPO_URL] for name in LOGO_BROWSERS]
+    return [command for command in commands if shutil.which(command[0])]
+
+
+def run_page_commands(commands):
+    """Tries each command until one takes the page. True when one did."""
+    for command in commands:
+        try:
+            proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            continue
+        try:
+            if proc.wait(timeout=4) == 0:
+                return True
+        except subprocess.TimeoutExpired:
+            return True  # still running: the browser took the page and stays open
+    return False
+
+
 def logo_rgb(colour):
     return tuple(part / 255 for part in colour)
 
@@ -3862,9 +3899,11 @@ class LogoButton:
         self.area = ui.Gtk.DrawingArea()
         self.area.set_size_request(size, size)
         self.area.set_valign(ui.Gtk.Align.CENTER)
-        self.area.set_tooltip_text(f"LOQ Center v{VERSION}\nClick to open the GitHub page")
+        self.area.set_tooltip_text(f"v{VERSION}")
+        # The press must be asked for too: without it GTK sends the press to a parent and the
+        # release never reaches this widget.
         self.area.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
-                             | Gdk.EventMask.BUTTON_RELEASE_MASK)
+                             | Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
         self.area.connect("draw", self.on_draw)
         self.area.connect("realize", self.on_realize)
         self.area.connect("enter-notify-event", lambda *_: self.set_hover(True))
@@ -3892,17 +3931,25 @@ class LogoButton:
         return True
 
     def open_page(self):
+        commands = page_commands()
+
+        def work():
+            if not run_page_commands(commands):
+                self.ui.GLib.idle_add(self.page_failed)
+
+        threading.Thread(target=work, daemon=True).start()  # a browser can take a while to start
+
+    def page_failed(self):
+        """No browser took the page: try GTK's own handler, else copy the address."""
         ui = self.ui
         try:
-            opened = ui.Gtk.show_uri_on_window(ui.window, REPO_URL, ui.Gdk.CURRENT_TIME)
+            if ui.Gtk.show_uri_on_window(ui.window, REPO_URL, ui.Gdk.CURRENT_TIME):
+                return False
         except ui.GLib.Error:
-            opened = False
-        if not opened:
-            try:
-                subprocess.Popen(["xdg-open", REPO_URL], stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
-            except OSError:
-                ui.status.set_text(f"Could not open a browser. The page is {REPO_URL}")
+            pass
+        ui.Gtk.Clipboard.get(ui.Gdk.SELECTION_CLIPBOARD).set_text(REPO_URL, -1)
+        ui.status.set_text(f"No browser found. Address copied: {REPO_URL}")
+        return False
 class ChromeMixin:
     """Window frame: title row, tab bar, status line."""
 
