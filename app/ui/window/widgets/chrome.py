@@ -3,6 +3,8 @@ class ChromeMixin:
 
     def header(self):
         row = self.Gtk.Box(spacing=12)
+        self.logo = LogoButton(self)
+        row.pack_start(self.logo.area, False, False, 0)
         row.pack_start(self.label("LOQ Center", "title"), False, False, 0)
         self.subtitle = self.label("Reading hardware…", "chip")
         self.subtitle.set_line_wrap(False)

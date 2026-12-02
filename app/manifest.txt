@@ -152,6 +152,7 @@ ui/window/widgets/slim_scroll/drawing/scroll_pill.py
 ui/window/widgets/slim_scroll/drawing/slim_scroll_drawing_mixin.py
 ui/window/widgets/slim_scroll/widget.py
 ui/window/widgets/basic.py
+ui/window/widgets/logo.py
 ui/window/widgets/chrome.py
 ui/window/widgets/plugins.py
 ui/window/actions.py
