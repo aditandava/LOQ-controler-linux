@@ -9,26 +9,21 @@ class DashboardMixin:
         page = self.page("dashboard", "Dashboard")
         grid = self.Gtk.Grid()
         grid.set_column_homogeneous(True)
-        grid.set_column_spacing(10)
-        grid.set_row_spacing(10)
+        grid.set_column_spacing(6)
+        grid.set_row_spacing(6)
         page.pack_start(grid, False, False, 0)
         self.dash_grid = grid
         self.dash_gpu_mode = None
         self.dash_cards = {}
         self.stats = {}
-        for index, (key, title) in enumerate([
-            ("cpu_temp", "CPU temperature"), ("cpu_use", "CPU load"), ("memory", "Memory"),
-        ]):
-            box = self.vbox(6)
-            box.get_style_context().add_class("card")
-            self.build_meter_card(box, key, title)
-            grid.attach(self.clickable_card(key, box), index * 2, 0, 2, 1)
         for key, title in (
+            ("cpu_temp", "CPU temperature"), ("cpu_use", "CPU load"), ("memory", "Memory"),
             ("igpu", "iGPU load"), ("dgpu", "dGPU load"), ("vram", "VRAM"),
             ("battery", "Battery"), ("watts", "Battery power"), ("fans", "Fans"),
         ):
-            box = self.vbox(6)
+            box = self.vbox(3)
             box.get_style_context().add_class("card")
+            box.get_style_context().add_class(f"k-{key}")  # its own colour and shape
             if key == "fans":
                 self.add(box, self.label(title, "muted"))
                 self.build_fan_card(box)
@@ -58,18 +53,20 @@ class DashboardMixin:
         for widget in self.dash_cards.values():
             if widget.get_parent() is grid:
                 grid.remove(widget)
-        layouts = {
-            "igpu": [("igpu", 0, 1, 3), ("battery", 3, 1, 3), ("watts", 0, 2, 6), ("fans", 0, 3, 6)],
-            "hybrid": [("igpu", 0, 1, 2), ("dgpu", 2, 1, 2), ("vram", 4, 1, 2),
-                       ("battery", 0, 2, 2), ("watts", 2, 2, 4), ("fans", 0, 3, 6)],
-            "dgpu": [("dgpu", 0, 1, 3), ("vram", 3, 1, 3),
-                     ("battery", 0, 2, 2), ("watts", 2, 2, 4), ("fans", 0, 3, 6)],
+        top = [("cpu_temp", 0, 0, 3, 2), ("cpu_use", 3, 0, 3, 1), ("memory", 3, 1, 3, 1)]
+        layouts = {  # different sizes on purpose: one big card, tall and wide ones, small ones
+            "igpu": top + [("igpu", 0, 2, 4, 1), ("battery", 4, 2, 2, 2), ("watts", 0, 3, 4, 1),
+                           ("fans", 0, 4, 6, 1)],
+            "hybrid": top + [("dgpu", 0, 2, 4, 1), ("battery", 4, 2, 2, 2), ("igpu", 0, 3, 2, 1),
+                             ("vram", 2, 3, 2, 1), ("watts", 0, 4, 6, 1), ("fans", 0, 5, 6, 1)],
+            "dgpu": top + [("dgpu", 0, 2, 4, 1), ("battery", 4, 2, 2, 2), ("vram", 0, 3, 4, 1),
+                           ("watts", 0, 4, 6, 1), ("fans", 0, 5, 6, 1)],
         }
         shown = {k for k, *_ in layouts[mode]}
         for key, widget in self.dash_cards.items():
             self.visible(widget, key in shown)
-        for key, col, row, width in layouts[mode]:
-            grid.attach(self.dash_cards[key], col, row, width, 1)
+        for key, col, row, width, height in layouts[mode]:
+            grid.attach(self.dash_cards[key], col, row, width, height)
 
     def clickable_card(self, key, box):
         """Wraps a dashboard meter card so clicking anywhere on it opens its sub-window."""
@@ -114,11 +111,15 @@ class DashboardMixin:
         value.set_line_wrap(False)
         if key in ("cpu_temp", "cpu_use", "memory", "igpu", "dgpu", "vram"):
             value.get_style_context().add_class("gauge")
+        if key == "cpu_temp":
+            value.get_style_context().add_class("hero")  # the big card gets a bigger number
+        self.live_number(key, value)
         if key == "watts":  # the big number sits above the waves, which fill the card's width
             self.add(box, value)
             art.area.set_hexpand(True)
             self.add(box, art.area)
-        else:  # the number sits in the picture: in the middle, or above the battery
+            self.build_live_card(box, key)
+        else:  # the number sits in the picture; a wide card puts the graph beside the picture
             overlay = self.Gtk.Overlay()
             overlay.add(art.area)
             value.set_halign(Align.CENTER)
@@ -126,5 +127,11 @@ class DashboardMixin:
             value.set_margin_top(4)
             overlay.add_overlay(value)
             overlay.set_overlay_pass_through(value, True)
-            self.add(box, overlay)
+            body = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=6)
+            body.pack_start(overlay, True, True, 0)
+            spark = self.build_live_card(box, key, body)
+            body.pack_start(spark.area, False, False, 0)
+            box.pack_start(body, True, True, 0)
+            if key not in ("cpu_temp", "battery"):  # the tall cards stay upright
+                self.adapt_on_resize(body, overlay, spark)
         self.stats[key] = (value, art, pill)

@@ -5,8 +5,8 @@ class FanCardMixin:
         row = self.Gtk.Box(spacing=12)
         self.fan_sides = []  # (column, name label, RPM label, wheel): CPU first, then GPU
         for name, pack in (("CPU fan", row.pack_start), ("GPU fan", row.pack_end)):
-            side = self.vbox(4)
-            wheel = FanWheel(self, mirror=name == "GPU fan")
+            side = self.vbox(2)
+            wheel = FanWheel(self, size=96, mirror=name == "GPU fan")
             self.add(side, wheel.area)
             title = self.add(side, self.centered(name, "caption"))
             rpm = self.add(side, self.centered("…", "muted"))
@@ -19,7 +19,7 @@ class FanCardMixin:
         self.add(middle, self.centered("CPU temp", "caption"))
         self.fan_cpu_temp = self.add(middle, self.centered("…", "value"))
         gpu_title = self.add(middle, self.centered("GPU temp", "caption"))
-        gpu_title.set_margin_top(8)
+        gpu_title.set_margin_top(4)
         self.fan_gpu_temp = self.add(middle, self.centered("…", "value"))
         row.pack_start(middle, False, False, 0)
         self.add(box, row)
