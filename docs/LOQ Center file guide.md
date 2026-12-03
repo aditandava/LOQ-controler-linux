@@ -40,13 +40,13 @@ Every part file is kept small: one job per file, about 30 lines at most. A part 
 
 ## Sizes
 
-All 261 unit tests run without failures, though firmware-specific hardware paths remain unverified on real hardware. The `app/` folder now holds 212 Python part files (plus `manifest.txt`), `helper/` holds 50, `installer/` holds 23, and the RGB plugin holds 39.
+All 263 unit tests run without failures, though firmware-specific hardware paths remain unverified on real hardware. The `app/` folder now holds 212 Python part files (plus `manifest.txt`), `helper/` holds 50, `installer/` holds 23, and the RGB plugin holds 39.
 
 | Folder | Files | Bytes | Lines | Holds |
 | --- | --- | --- | --- | --- |
 | `src/` | 4 | 438,535 | 8,623 | Built files the installer installs |
 | `app/` | 213 | 310,111 | 7,434 | The window and its logic (small parts) |
-| `tests/` | 43 | 157,949 | 3,617 | Automated tests |
+| `tests/` | 44 | 159,708 | 3,663 | Automated tests |
 | (top level) | 6 | 116,926 | 2,759 | README, licence, installers, Makefile |
 | `plugins/` | 49 | 100,355 | 2,694 | RGB keyboard plugin |
 | `assets/` | 8 | 84,222 | 223 | Wallpapers, permissions, theme template |
@@ -513,7 +513,7 @@ These are generated from the part files, so edit the parts, not these.
 
 ## Tests, tools, assets and other files
 
-These 67 files test, build and describe the app. Sizes are in bytes.
+These 68 files test, build and describe the app. Sizes are in bytes.
 
 ### Top level, src/, docs/ and icon/
 
@@ -570,6 +570,7 @@ These 67 files test, build and describe the app. Sizes are in bytes.
 | `test_window_fit.py` | 1,738 | Window size |
 | `test_dashboard_cards.py` | 2,338 | Dashboard cards |
 | `test_meter_drawing.py` | 3,864 | Dashboard pictures |
+| `test_no_undefined_names.py` | 1,759 | No undefined names in the built programs, and the Dashboard builds without errors |
 | `test_gpu_meter_drawing.py` | 3,289 | GPU chip die and VRAM matrix pictures |
 | `test_fan_animation.py` | 2,794 | Fan animation |
 | `test_battery_charge.py` | 2,872 | Charging estimates |
