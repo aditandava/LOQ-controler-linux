@@ -30,6 +30,7 @@ class DashboardMixin:
             box = self.vbox(6)
             box.get_style_context().add_class("card")
             if key == "fans":
+                grid.attach(box, column, line, width, 1)
                 self.add(box, self.label(title, "muted"))
                 self.build_fan_card(box)
                 self.dash_cards[key] = box
