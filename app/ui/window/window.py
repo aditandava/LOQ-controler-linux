@@ -60,8 +60,8 @@ class Window(
         self.window.connect("key-press-event", self.on_key)
         self.window.connect("delete-event", self.on_close)
 
-        root = self.vbox(12)
-        root.set_border_width(18)
+        root = self.vbox(8)
+        root.set_border_width(12)
         self.window.add(root)
         root.pack_start(self.header(), False, False, 0)
 

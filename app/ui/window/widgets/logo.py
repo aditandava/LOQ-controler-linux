@@ -100,7 +100,7 @@ class LogoButton:
     """The LOQ mark beside the window title. The tooltip gives the version and a click opens
     the project page on GitHub."""
 
-    def __init__(self, ui, size=34):
+    def __init__(self, ui, size=26):
         self.ui = ui
         self.size = size
         self.hover = False

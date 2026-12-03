@@ -1,7 +1,7 @@
 class FanWheel:
     """A fan on the Dashboard. It spins faster and changes colour as the real fan speeds up."""
 
-    def __init__(self, ui, size=160, mirror=False):
+    def __init__(self, ui, size=84, mirror=False):
         self.ui = ui
         self.mirror = mirror
         self.area = ui.Gtk.DrawingArea()

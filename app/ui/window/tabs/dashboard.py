@@ -9,8 +9,8 @@ class DashboardMixin:
         page = self.page("dashboard", "Dashboard")
         grid = self.Gtk.Grid()
         grid.set_column_homogeneous(True)
-        grid.set_column_spacing(6)
-        grid.set_row_spacing(6)
+        grid.set_column_spacing(8)
+        grid.set_row_spacing(8)
         page.pack_start(grid, False, False, 0)
         self.dash_grid = grid
         self.dash_gpu_mode = None
@@ -33,8 +33,8 @@ class DashboardMixin:
                 self.dash_cards[key] = self.clickable_card(key, box)
         self.apply_gpu_layout(gpu_inventory()["mode"])
         card = self.card(page, "One-click presets")
-        row = self.Gtk.Box(spacing=8)
-        row.set_homogeneous(True)
+        row = self.Gtk.Box(spacing=6)
+        row.set_homogeneous(False)
         self.preset_buttons = {}
         for key, preset in PRESETS.items():
             button = self.button(preset[0], lambda k=key: self.act(lambda: apply_preset(k)))
@@ -43,7 +43,7 @@ class DashboardMixin:
         self.add(card, row)
 
     def apply_gpu_layout(self, mode):
-        """Shows only the active GPU cards (iGPU / Hybrid / dGPU) and keeps rows balanced."""
+        """Shows only the active GPU cards (iGPU / Hybrid / dGPU) in an uneven, compact grid."""
         if mode not in ("igpu", "hybrid", "dgpu"):
             mode = "igpu"
         if mode == getattr(self, "dash_gpu_mode", None):
@@ -53,14 +53,16 @@ class DashboardMixin:
         for widget in self.dash_cards.values():
             if widget.get_parent() is grid:
                 grid.remove(widget)
-        top = [("cpu_temp", 0, 0, 3, 2), ("cpu_use", 3, 0, 3, 1), ("memory", 3, 1, 3, 1)]
-        layouts = {  # different sizes on purpose: one big card, tall and wide ones, small ones
-            "igpu": top + [("igpu", 0, 2, 4, 1), ("battery", 4, 2, 2, 2), ("watts", 0, 3, 4, 1),
-                           ("fans", 0, 4, 6, 1)],
-            "hybrid": top + [("dgpu", 0, 2, 4, 1), ("battery", 4, 2, 2, 2), ("igpu", 0, 3, 2, 1),
-                             ("vram", 2, 3, 2, 1), ("watts", 0, 4, 6, 1), ("fans", 0, 5, 6, 1)],
-            "dgpu": top + [("dgpu", 0, 2, 4, 1), ("battery", 4, 2, 2, 2), ("vram", 0, 3, 4, 1),
-                           ("watts", 0, 4, 6, 1), ("fans", 0, 5, 6, 1)],
+        # 12 columns, uneven on purpose: a tall hero, a tall slim battery, and rows that never
+        # split into equal halves.
+        top = [("cpu_temp", 0, 0, 4, 2), ("cpu_use", 4, 0, 5, 1), ("battery", 9, 0, 3, 2),
+               ("memory", 4, 1, 5, 1)]
+        layouts = {
+            "igpu": top + [("igpu", 0, 2, 7, 1), ("watts", 7, 2, 5, 1), ("fans", 0, 3, 12, 1)],
+            "hybrid": top + [("dgpu", 0, 2, 5, 1), ("igpu", 5, 2, 4, 1), ("vram", 9, 2, 3, 1),
+                             ("watts", 0, 3, 5, 1), ("fans", 5, 3, 7, 1)],
+            "dgpu": top + [("dgpu", 0, 2, 7, 1), ("vram", 7, 2, 5, 1), ("watts", 0, 3, 5, 1),
+                           ("fans", 5, 3, 7, 1)],
         }
         shown = {k for k, *_ in layouts[mode]}
         for key, widget in self.dash_cards.items():
@@ -98,7 +100,7 @@ class DashboardMixin:
     def build_meter_card(self, box, key, title):
         """A card with its title and status pill on top, the animated picture and the number."""
         Align = self.Gtk.Align
-        head = self.Gtk.Box(spacing=8)
+        head = self.Gtk.Box(spacing=6)
         head.pack_start(self.label(title, "muted"), True, True, 0)
         pill = self.label("…", "pill")
         pill.set_line_wrap(False)
@@ -124,14 +126,13 @@ class DashboardMixin:
             overlay.add(art.area)
             value.set_halign(Align.CENTER)
             value.set_valign(Align.START if key == "battery" else Align.CENTER)
-            value.set_margin_top(4)
+            value.set_margin_top(2)
             overlay.add_overlay(value)
             overlay.set_overlay_pass_through(value, True)
-            body = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=6)
+            body = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=4)
             body.pack_start(overlay, True, True, 0)
             spark = self.build_live_card(box, key, body)
             body.pack_start(spark.area, False, False, 0)
             box.pack_start(body, True, True, 0)
-            if key not in ("cpu_temp", "battery"):  # the tall cards stay upright
-                self.adapt_on_resize(body, overlay, spark)
+            self.adapt_on_resize(body, overlay, spark)
         self.stats[key] = (value, art, pill)

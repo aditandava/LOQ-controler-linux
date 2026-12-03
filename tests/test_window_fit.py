@@ -7,9 +7,9 @@ from case_meters import app
 
 class WindowFitTests(unittest.TestCase):
     def test_size_fits_the_usable_screen(self):
-        self.assertEqual(app.window_size(1920, 1080), (880, 760))   # a big screen: the usual size
-        self.assertEqual(app.window_size(1366, 768), (880, 668))    # a small laptop screen: shorter
-        self.assertEqual(app.window_size(1024, 600), (880, 500))
+        self.assertEqual(app.window_size(1920, 1080), (740, 640))   # a big screen: the usual size
+        self.assertEqual(app.window_size(1366, 768), (740, 640))    # a small laptop screen: shorter
+        self.assertEqual(app.window_size(1024, 600), (740, 500))
         self.assertEqual(app.window_size(500, 300), (560, 480))     # never absurdly small
 
     def make(self, area=None, broken=False):
@@ -29,14 +29,14 @@ class WindowFitTests(unittest.TestCase):
     def test_window_opens_centred_and_fitted(self):
         host = self.make((1366, 768))
         host.fit_window()
-        host.window.set_default_size.assert_called_once_with(880, 668)
+        host.window.set_default_size.assert_called_once_with(740, 640)
         host.window.set_position.assert_called_once_with(host.Gtk.WindowPosition.CENTER)
 
     def test_unknown_screen_keeps_the_usual_size(self):
         host = self.make(broken=True)
         with patch.object(app, "log"):
             host.fit_window()
-        host.window.set_default_size.assert_called_once_with(880, 760)
+        host.window.set_default_size.assert_called_once_with(740, 640)
         host.window.set_position.assert_called_once()
 
 

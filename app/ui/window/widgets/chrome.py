@@ -2,7 +2,7 @@ class ChromeMixin:
     """Window frame: title row, tab bar, status line."""
 
     def header(self):
-        row = self.Gtk.Box(spacing=12)
+        row = self.Gtk.Box(spacing=8)
         self.logo = LogoButton(self)
         row.pack_start(self.logo.area, False, False, 0)
         row.pack_start(self.label("LOQ Center", "title"), False, False, 0)

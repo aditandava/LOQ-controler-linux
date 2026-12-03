@@ -1,7 +1,7 @@
 # CSS: Smart Switch cards and drop-downs.
 RULES_SMART_SWITCH = """\
 window.loq label.title2 { font-size: 17px; font-weight: 800; }
-window.loq label.caption { font-size: 11px; font-weight: bold; color: @loq_muted; }
+window.loq label.caption { font-size: 10px; font-weight: bold; color: @loq_muted; }
 window.loq label.badge { background-color: @loq_accent; color: @loq_on_accent;
   border-radius: 999px; padding: 3px 11px; font-size: 11px; font-weight: 800; }
 window.loq .card.hero { background-image: linear-gradient(135deg, alpha(@loq_accent, 0.24),

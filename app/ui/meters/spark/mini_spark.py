@@ -10,7 +10,7 @@ class MiniSpark:
         self.key = key
         self.kind = f"spark {key}"
         self.area = ui.Gtk.DrawingArea()
-        self.area.set_size_request(-1, 28)
+        self.area.set_size_request(-1, 30)
         self.area.set_hexpand(True)
         self.area.connect("draw", self.on_draw)
         self.values = []
@@ -83,7 +83,7 @@ class MiniSpark:
             shown[-1] = self.before + (shown[-1] - self.before) * eased
         colour = spark_colour(self.key, shown[-1])
         low, high = self.bounds(shown)
-        pad_top, pad_bottom = 12, 3
+        pad_top, pad_bottom = 14, 4
         gh = h - pad_top - pad_bottom
         step_x = w / (SPARK_SLOTS - 1)
         shift = step_x * (1.0 - eased) if len(shown) > 1 else 0.0  # slides left as it settles

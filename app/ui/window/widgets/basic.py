@@ -16,14 +16,14 @@ class WidgetsMixin:
 
     def page(self, name, title):
         scroller = self.Gtk.ScrolledWindow()
-        box = self.vbox(12)
+        box = self.vbox(8)
         scroller.add(box)
         slim = SlimScroll(self, scroller)  # hides the classic bar, draws the slim one
         self.stack.add_titled(slim.overlay, name, title)
         return box
 
     def card(self, parent, heading):
-        box = self.vbox(8)
+        box = self.vbox(5)
         box.get_style_context().add_class("card")
         box.pack_start(self.label(heading, "heading"), False, False, 0)
         parent.pack_start(box, False, False, 0)

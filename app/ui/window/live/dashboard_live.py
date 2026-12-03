@@ -17,18 +17,18 @@ class LiveDashboardMixin:
     def adapt_on_resize(self, body, overlay, spark):
         """A wide card puts the picture on the left and the graph on the right; a narrow one
         stacks them. The change waits for GTK to finish laying out, and has a gap between going
-        sideways (400 px) and back (360 px) so a card on the edge cannot flicker."""
+        sideways (250 px) and back (230 px) so a card on the edge cannot flicker."""
         Gtk = self.Gtk
 
         def apply():
-            wide = body.get_allocated_width() >= (360 if body.get_orientation() == Gtk.Orientation.HORIZONTAL else 400)
+            wide = body.get_allocated_width() >= (230 if body.get_orientation() == Gtk.Orientation.HORIZONTAL else 250)
             if wide == (body.get_orientation() == Gtk.Orientation.HORIZONTAL):
                 return False
             body.set_orientation(Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL)
             body.set_child_packing(overlay, not wide, not wide, 0, Gtk.PackType.START)
             body.set_child_packing(spark.area, wide, wide, 0, Gtk.PackType.START)
             spark.area.set_valign(Gtk.Align.CENTER if wide else Gtk.Align.FILL)
-            spark.area.set_size_request(-1, 52 if wide else 28)
+            spark.area.set_size_request(-1, 44 if wide else 28)
             return False
 
         body.connect("size-allocate", lambda *_: self.GLib.idle_add(apply))

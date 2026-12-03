@@ -1,6 +1,6 @@
 # ------------------------------------------------------------- window size and position
 
-WINDOW_SIZE = (880, 760)  # the size the window likes to have
+WINDOW_SIZE = (740, 640)  # the size the window likes to have
 WINDOW_MARGIN = (40, 100)  # room kept free beside and above/below it: the top bar, the dock
 
 
