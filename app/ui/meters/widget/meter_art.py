@@ -35,7 +35,12 @@ class MeterArt:
                 view.level = self.target
                 self.area.queue_draw()
             return False
-        speed = 0.8 + 0.8 * view.level if self.kind == "power" else 1.0
+        if self.kind == "power":
+            speed = 0.8 + 0.8 * view.level
+        elif self.kind in ("igpu", "dgpu", "vram") and view.active:
+            speed = 0.7 + 1.1 * view.level
+        else:
+            speed = 1.0
         view.clock += dt
         view.flow += dt * speed
         view.level = meter_ease(view.level, self.target, dt)

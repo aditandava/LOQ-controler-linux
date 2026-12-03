@@ -4,7 +4,7 @@ def main(argv):
         return 0
     if argv[1:] == ["--status"]:
         meter = CpuMeter()
-        data = snapshot(meter)
+        data = snapshot(meter, gpu_monitor=GpuMonitor())
         data["gpu_mode"] = gpu_mode()
         data["helper_installed"] = os.path.exists(HELPER)
         print(json.dumps(data, indent=2))

@@ -59,17 +59,18 @@ The built files must not change; `git diff --stat` on `src/` should show nothing
 | `features/idle/` | hypridle process and config (`hypridle/`), sleep timer (`timer/`) |
 | `features/performance/` | what the machine offers (`detect/`), profiles (`profiles/`) |
 | `features/graphics/` | NVIDIA state (`status/`), GPU / MUX switching (`switching/`) |
-| `features/sensors/` | temperature and fans (`thermal/`), GPU temperature (`gpu_temp/`), CPU, memory, `snapshot()` (`system/`) |
+| `features/sensors/` | temperature and fans (`thermal/`), GPU temperature (`gpu_temp/`), CPU, memory, `snapshot()` (`system/`), on-demand sub-window telemetry and rolling history (`details/`) |
 | `features/smart_switch/` | `config/`, `apply.py`, background `daemon/` |
 | `features/*/` | Fn lock and camera, backlight (`brightness/`), display (`display/`), presets (`presets/`) |
 | `ui/theme/` | colours, CSS in `rules/`, `build_css` |
 | `ui/background/` | saved choice (`look/`), built-in scenes, generated art (`art/`), own picture (`picture/`) |
 | `ui/controls/` | `Choice` and `Dropdown` widgets |
 | `ui/fan_wheel/` | speed and colour (`speed/`), casing (`housing/`), glow, blades, trails, airflow and hub (`rotor/`), one whole fan (`drawing/`), animated widget (`widget/`) |
-| `ui/meters/` | the animated Dashboard pictures: shared colours, sizes, maths, drawing helpers and words (`shared/`), one folder per card (`temp/`, `load/`, `memory/`, `battery/`, `power/`), animated widget (`widget/`) |
+| `ui/meters/` | the animated Dashboard pictures: shared colours, sizes, maths, drawing helpers and words (`shared/`), one folder per card (`temp/`, `load/`, `memory/`, `battery/`, `power/`), the GPU cards (`gpu_die/` is the chip die that `igpu/` and `dgpu/` colour in, `vram/` is the memory matrix), animated widget (`widget/`) |
 | `ui/start_gui.py` | GTK bootstrap |
 | `ui/window/widgets/` | widget builders, title/tab/status rows, plugin loading, the slim animated scrollbar (`slim_scroll/`) |
 | `ui/window/tabs/` | the tabs: `dashboard.py`, `fan_card.py`, `power.py`, `smart_switch/`, `display/`, `graphics/`, `system.py` |
+| `ui/window/subwindows/` | clickable Dashboard card sub-windows: `sparkline.py`, `core_bars.py`, `helpers.py`, `cpu_temp.py`, `cpu_load.py`, `memory.py`, `battery.py`, `power.py`, `manager.py` |
 | `ui/window/refresh/` | periodic refresh (`loop.py`) and the `show_*` methods that fill the tabs |
 | `ui/window/actions.py`, `theme_loader.py`, `events.py` | busy state and background work, CSS loading and following HyDE live, key/close |
 | `ui/window/size.py`, `window.py` | fitting the window to the screen; `class Window(...mixins)` and its constructor |
@@ -111,6 +112,29 @@ embeds them into the app (the `@generated:wallpapers` line in `app/manifest.txt`
 To add a scene for a new tab: add `assets/wallpapers/<page>.svg` and a line in `TAB_SCENES`
 (`app/ui/background/look/`). A tab without a scene (plugin tabs) shows the dashboard one.
 The HyDE wallpaper is no longer used; HyDE is only used for the colour theme.
+
+### GPU and VRAM pictures
+The iGPU, dGPU and VRAM cards use the same `MeterView` and the same 160 x 135 design box as the other meters, and
+they are listed in `METER_DRAW` (`ui/meters/widget/meter_draw.py`). `draw_gpu_die()` (`ui/meters/gpu_die/`) draws one
+chip die inside a load ring: 16 shader cores light up in the order of `GPU_CORE_ORDER` as the load grows, a diagonal
+shimmer sweeps over the lit cores, they flicker a little above 60 % load, and pulses run in along the pins faster
+with load. `draw_meter_igpu` and `draw_meter_dgpu` only choose the colours (sky blue and orange; grey without a
+reading). `draw_meter_vram` (`ui/meters/vram/`) draws a 9 x 9 matrix of memory cells in a round window. The cells fill
+from the bottom, the top of the fill ripples, a few filled cells blink like memory writes (`vram_hash` gives a
+repeatable blink, no random numbers), and a 24-piece ring shows the percentage. Empty cells are added to one path and
+filled once, so a frame costs about 110 fills at most. Both pictures keep to `METER_FPS` (30), and `MeterArt` still
+holds them still when GTK animations are off. To change the look, edit the draw files; the unit tests in
+`tests/test_gpu_meter_drawing.py` check the colours, the light-up order and that every state draws.
+
+### Dashboard sub-windows
+Each of the five Dashboard meter cards (`cpu_temp`, `cpu_use`, `memory`, `battery`, `watts`) is wrapped
+in `clickable_card()` (`ui/window/tabs/dashboard.py`) using a transparent `Gtk.EventBox` placed above child
+widgets (`set_above_child(True)`), so clicking anywhere on the card opens its `Gtk.Window` sub-window
+(`SubWindowsMixin` in `ui/window/subwindows/manager.py`). Open sub-windows inherit `.loq` and `.subwin`
+styling, support a **Pin** (`set_keep_above`) toggle and `Escape` to close, and receive live updates from
+`RefreshMixin.show_data()`. `MetricHistory` (`features/sensors/details/metric_history.py`) tracks rolling
+samples for the Cairo `SparklineWidget` and session Min/Avg/Max, while `detail_snapshot()` only reads
+per-core, per-sensor, process, and hardware details for sub-window keys that are currently open.
 
 ## helper/ — root helper
 
@@ -171,7 +195,7 @@ screen to the new ones in `MODE_FADE_SECONDS`, on the same timer as the slide. N
 `docs/LOQ Center file guide.md` lists every file, its size, and what it covers (one row per small module).
 
 ## Checks
-`make check` rebuilds, compiles every section, runs `bash -n` on the scripts and on every installer piece, and the 229 unit tests
+`make check` rebuilds, compiles every section, runs `bash -n` on the scripts and on every installer piece, and the 245 unit tests
 in `tests/`. The GTK window itself needs a desktop session: use `make run`.
 
 Tests are in small `tests/test_*.py` files, one subject each. Set-up that several of them share is in

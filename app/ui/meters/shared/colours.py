@@ -20,5 +20,11 @@ METER_POWER, METER_POWER_LIGHT, METER_POWER_DARK = (
     meter_hex("#d99a2b"), meter_hex("#ffc762"), meter_hex("#8a5a1a"))
 METER_BATTERY_GREEN, METER_BATTERY_AMBER, METER_BATTERY_RED = (
     meter_hex("#6aa832"), meter_hex("#f5a524"), meter_hex("#ef4444"))
+METER_IGPU, METER_IGPU_LIGHT, METER_IGPU_DEEP = (
+    meter_hex("#0ea5e9"), meter_hex("#7dd3fc"), meter_hex("#0369a1"))
+METER_DGPU, METER_DGPU_LIGHT, METER_DGPU_DEEP = (
+    meter_hex("#f97316"), meter_hex("#fdba74"), meter_hex("#c2410c"))
+METER_VRAM, METER_VRAM_LIGHT, METER_VRAM_DEEP = (
+    meter_hex("#3b82f6"), meter_hex("#93c5fd"), meter_hex("#1d4ed8"))
 
 

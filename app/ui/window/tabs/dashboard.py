@@ -2,6 +2,7 @@ class DashboardMixin:
     """Dashboard tab (stats, fans, presets)."""
 
     METER_KINDS = {"cpu_temp": "temp", "cpu_use": "load", "memory": "memory",
+                   "igpu": "igpu", "dgpu": "dgpu", "vram": "vram",
                    "battery": "battery", "watts": "power"}  # card -> animated picture
 
     def build_dashboard(self):
@@ -11,21 +12,31 @@ class DashboardMixin:
         grid.set_column_spacing(10)
         grid.set_row_spacing(10)
         page.pack_start(grid, False, False, 0)
+        self.dash_grid = grid
+        self.dash_gpu_mode = None
+        self.dash_cards = {}
         self.stats = {}
-        items = [("cpu_temp", "CPU temperature"), ("cpu_use", "CPU load"), ("memory", "Memory"),
-                 ("battery", "Battery"), ("watts", "Battery power"), ("fans", "Fans")]
-        # column, row, width: the fans get a whole row to themselves
-        spots = {"watts": (1, 1, 2), "fans": (0, 2, 3)}
-        for index, (key, title) in enumerate(items):
+        for index, (key, title) in enumerate([
+            ("cpu_temp", "CPU temperature"), ("cpu_use", "CPU load"), ("memory", "Memory"),
+        ]):
             box = self.vbox(6)
             box.get_style_context().add_class("card")
-            column, line, width = spots.get(key, (index % 3, index // 3, 1))
-            grid.attach(box, column, line, width, 1)
+            self.build_meter_card(box, key, title)
+            grid.attach(self.clickable_card(key, box), index * 2, 0, 2, 1)
+        for key, title in (
+            ("igpu", "iGPU load"), ("dgpu", "dGPU load"), ("vram", "VRAM"),
+            ("battery", "Battery"), ("watts", "Battery power"), ("fans", "Fans"),
+        ):
+            box = self.vbox(6)
+            box.get_style_context().add_class("card")
             if key == "fans":
                 self.add(box, self.label(title, "muted"))
                 self.build_fan_card(box)
+                self.dash_cards[key] = box
             else:
                 self.build_meter_card(box, key, title)
+                self.dash_cards[key] = self.clickable_card(key, box)
+        self.apply_gpu_layout(gpu_inventory()["mode"])
         card = self.card(page, "One-click presets")
         row = self.Gtk.Box(spacing=8)
         row.set_homogeneous(True)
@@ -35,6 +46,57 @@ class DashboardMixin:
             row.pack_start(button, True, True, 0)
             self.preset_buttons[key] = button
         self.add(card, row)
+
+    def apply_gpu_layout(self, mode):
+        """Shows only the active GPU cards (iGPU / Hybrid / dGPU) and keeps rows balanced."""
+        if mode not in ("igpu", "hybrid", "dgpu"):
+            mode = "igpu"
+        if mode == getattr(self, "dash_gpu_mode", None):
+            return
+        self.dash_gpu_mode = mode
+        grid = self.dash_grid
+        for widget in self.dash_cards.values():
+            if widget.get_parent() is grid:
+                grid.remove(widget)
+        layouts = {
+            "igpu": [("igpu", 0, 1, 3), ("battery", 3, 1, 3), ("watts", 0, 2, 6), ("fans", 0, 3, 6)],
+            "hybrid": [("igpu", 0, 1, 2), ("dgpu", 2, 1, 2), ("vram", 4, 1, 2),
+                       ("battery", 0, 2, 2), ("watts", 2, 2, 4), ("fans", 0, 3, 6)],
+            "dgpu": [("dgpu", 0, 1, 3), ("vram", 3, 1, 3),
+                     ("battery", 0, 2, 2), ("watts", 2, 2, 4), ("fans", 0, 3, 6)],
+        }
+        shown = {k for k, *_ in layouts[mode]}
+        for key, widget in self.dash_cards.items():
+            self.visible(widget, key in shown)
+        for key, col, row, width in layouts[mode]:
+            grid.attach(self.dash_cards[key], col, row, width, 1)
+
+    def clickable_card(self, key, box):
+        """Wraps a dashboard meter card so clicking anywhere on it opens its sub-window."""
+        box.get_style_context().add_class("card-clickable")
+        event_box = self.Gtk.EventBox()
+        event_box.set_visible_window(False)
+        event_box.set_above_child(True)
+        mask = self.Gdk.EventMask
+        event_box.add_events(mask.BUTTON_PRESS_MASK | mask.ENTER_NOTIFY_MASK | mask.LEAVE_NOTIFY_MASK)
+        event_box.add(box)
+
+        def on_realize(widget):
+            win = widget.get_window()
+            if win:
+                win.set_cursor(self.Gdk.Cursor.new_from_name(widget.get_display(), "pointer"))
+
+        def on_press(_w, event):
+            if event.type == self.Gdk.EventType.BUTTON_PRESS and event.button == 1:
+                self.open_subwindow(key)
+                return True
+            return False
+
+        event_box.connect("realize", on_realize)
+        event_box.connect("enter-notify-event", lambda *_: self.flag(box, "card-hover", True) or False)
+        event_box.connect("leave-notify-event", lambda *_: self.flag(box, "card-hover", False) or False)
+        event_box.connect("button-press-event", on_press)
+        return event_box
 
     def build_meter_card(self, box, key, title):
         """A card with its title and status pill on top, the animated picture and the number."""
@@ -50,7 +112,7 @@ class DashboardMixin:
         self.meter_arts.append(art)
         value = self.label("…", "value")
         value.set_line_wrap(False)
-        if key in ("cpu_temp", "cpu_use", "memory"):
+        if key in ("cpu_temp", "cpu_use", "memory", "igpu", "dgpu", "vram"):
             value.get_style_context().add_class("gauge")
         if key == "watts":  # the big number sits above the waves, which fill the card's width
             self.add(box, value)
@@ -66,5 +128,3 @@ class DashboardMixin:
             overlay.set_overlay_pass_through(value, True)
             self.add(box, overlay)
         self.stats[key] = (value, art, pill)
-
-
