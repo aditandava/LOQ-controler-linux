@@ -1061,7 +1061,7 @@ def memory_info():
 
 # -------------------------------------------------- Dashboard sub-window rolling history
 
-MAX_HISTORY = 60  # samples (~2 minutes at 2 s refresh)
+MAX_HISTORY = 120  # samples (~2 minutes at the Dashboard's 1 s refresh)
 
 
 class MetricHistory:
@@ -1088,6 +1088,11 @@ class MetricHistory:
             stat[1] += value
             stat[2] += 1
             stat[3] = max(stat[3], value)
+
+    def count(self, key):
+        """How many readings have been pushed for `key`: grows by one with every new reading."""
+        stat = self.stats.get(key)
+        return stat[2] if stat else 0
 
     def series(self, key):
         return list(self.samples.get(key, ()))
@@ -2753,8 +2758,28 @@ window.loq .card-clickable.card-hover {
 window.loq.subwin .card { padding: 14px; border-radius: 16px; }
 window.loq.subwin button { padding: 7px 10px; font-size: 12px; }
 """
+# CSS: Dashboard card edges that turn amber or red when a reading gets high.
+RULES_LIVE = """\
+window.loq .card-live { transition: border-color 450ms ease, box-shadow 450ms ease; }
+window.loq .card.card-warm { border-color: alpha(#f5a524, 0.60);
+  box-shadow: 0 0 14px alpha(#f5a524, 0.14); }
+window.loq .card.card-hot { border-color: alpha(#ef4444, 0.82);
+  box-shadow: 0 0 20px alpha(#ef4444, 0.26); }
+"""
+# CSS: every Dashboard card has its own colour and its own corners, so the cards do not look alike.
+BENTO_LOOKS = {  # card: (colour, corners: top-left, top-right, bottom-right, bottom-left)
+    "cpu_temp": ("#ef8a3d", "36px 12px 36px 12px"), "cpu_use": ("#8b7cf6", "12px 28px 12px 12px"),
+    "memory": ("#1f9e78", "28px 12px 12px 12px"), "igpu": ("#0ea5e9", "12px 12px 28px 12px"),
+    "dgpu": ("#f97316", "12px 32px 12px 32px"), "vram": ("#3b82f6", "28px 12px 12px 28px"),
+    "battery": ("#6aa832", "12px 12px 36px 12px"), "watts": ("#d99a2b", "12px 28px 12px 12px"),
+    "fans": ("#64748b", "12px 12px 12px 28px")}
+RULES_BENTO = "".join(
+    f"window.loq .card.k-{key} {{ border-radius: {corners};\n"
+    f"  background-image: linear-gradient(140deg, alpha({colour}, 0.22), alpha({colour}, 0.0) 62%); }}\n"
+    for key, (colour, corners) in BENTO_LOOKS.items()
+) + "window.loq label.value.gauge.hero { font-size: 30px; }\n"
 RULES = ("\n" + RULES_WINDOW + RULES_BUTTONS + RULES_BARS_TABS
-         + RULES_SMART_SWITCH + RULES_SWITCH + RULES_MENU + RULES_SUBWINDOW)
+         + RULES_SMART_SWITCH + RULES_SWITCH + RULES_MENU + RULES_SUBWINDOW + RULES_LIVE + RULES_BENTO)
 
 
 def theme_colors(theme_text):
@@ -4416,6 +4441,206 @@ class MeterArt:
         METER_DRAW[self.kind](cr, area.get_allocated_width(), area.get_allocated_height(), self.view)
 
 
+# ------------------------------------ live graph and card states: colours and limits per card
+
+# (warm, hot) readings where a card changes its edge colour. Battery counts down instead.
+CARD_LIMITS = {"cpu_temp": (70.0, 85.0), "cpu_use": (75.0, 92.0), "memory": (80.0, 92.0),
+               "igpu": (80.0, 95.0), "dgpu": (80.0, 95.0), "vram": (80.0, 92.0),
+               "watts": (35.0, 55.0)}
+BATTERY_LIMITS = (30.0, 15.0)  # warm at or below 30 %, hot at or below 15 %, when not charging
+
+SPARK_UNITS = {"cpu_temp": "°", "cpu_use": "%", "memory": "%", "igpu": "%", "dgpu": "%",
+               "vram": "%", "battery": "%", "watts": " W"}
+SPARK_DECIMALS = {"watts": 1}
+SPARK_MIN_SPAN = {"cpu_temp": 12.0, "watts": 10.0}  # a flat line must not look like a mountain
+SPARK_SPAN_DEFAULT = 25.0
+SPARK_SLOTS = 40     # readings across the graph
+SPARK_SLIDE = 0.8    # seconds the line takes to slide along when a new reading arrives
+SPARK_FPS = 24
+
+SPARK_FIXED = {"cpu_use": METER_LOAD, "memory": METER_MEMORY_LIGHT, "igpu": METER_IGPU,
+               "dgpu": METER_DGPU, "vram": METER_VRAM, "watts": METER_POWER_LIGHT}
+
+
+def spark_colour(key, value):
+    """Line colour for a card: the temperature and battery lines change colour with the reading."""
+    if value is None:
+        return METER_NO_READING
+    if key == "cpu_temp":
+        return meter_ramp(METER_TEMP_STOPS, temp_level(value))
+    if key == "battery":
+        return (METER_BATTERY_RED if value <= BATTERY_LIMITS[1]
+                else METER_BATTERY_AMBER if value <= BATTERY_LIMITS[0] else METER_BATTERY_GREEN)
+    return SPARK_FIXED.get(key, METER_LOAD)
+
+
+def card_severity(key, value, charging=False):
+    """0 calm, 1 warm, 2 hot: how worried a card's edge should look."""
+    if value is None:
+        return 0
+    if key == "battery":
+        if charging:
+            return 0
+        return 2 if value <= BATTERY_LIMITS[1] else 1 if value <= BATTERY_LIMITS[0] else 0
+    if key == "watts" and charging:
+        return 0
+    warm, hot = CARD_LIMITS.get(key, (None, None))
+    if warm is None:
+        return 0
+    return 2 if value >= hot else 1 if value >= warm else 0
+
+
+def live_values(data):
+    """The newest reading of every Dashboard card from one refresh: {card: number or None}."""
+    battery = data.get("battery") or {}
+    memory = data.get("memory")
+    gpus = data.get("gpus") or {}
+    igpu, dgpu, vram = (gpus.get(k) or {} for k in ("igpu", "dgpu", "vram"))
+    return {"cpu_temp": data.get("cpu_temp"), "cpu_use": data.get("cpu_use"),
+            "memory": (memory[0] / memory[1] * 100.0) if memory and memory[1] else None,
+            "igpu": igpu.get("load"), "dgpu": dgpu.get("load"), "vram": vram.get("pct"),
+            "battery": battery.get("capacity"), "watts": battery.get("watts")}
+# ------------------------------------------------ live graph at the bottom of a Dashboard card
+
+class MiniSpark:
+    """A thin live graph: the line slides along as every new reading arrives, its end eases to
+    the new value and a soft dot pulses on it. A small arrow says whether the reading is
+    going up or down. Still (but correct) when GTK animations are switched off."""
+
+    def __init__(self, ui, key):
+        self.ui = ui
+        self.key = key
+        self.kind = f"spark {key}"
+        self.area = ui.Gtk.DrawingArea()
+        self.area.set_size_request(-1, 40)
+        self.area.set_hexpand(True)
+        self.area.connect("draw", self.on_draw)
+        self.values = []
+        self.count = 0          # readings pushed so far: tells a new reading from the same list
+        self.before = None      # the newest reading before the latest one
+        self.slide = 1.0        # 0 just after a new reading, 1 when the line has settled
+        self.clock = 0.0
+        self.waited = 0.0
+        self.animate = True
+
+    def set_series(self, values, count):
+        """`values` are the latest readings, oldest first; `count` grows with every new one."""
+        values = list(values)[-SPARK_SLOTS:]
+        if count != self.count:
+            self.before = self.values[-1] if self.values else None
+            self.slide = 0.0 if self.before is not None else 1.0
+            self.count = count
+        self.values = values
+        settings = self.ui.Gtk.Settings.get_default()
+        self.animate = settings is None or bool(settings.get_property("gtk-enable-animations"))
+        if not self.animate:
+            self.slide = 1.0
+            self.area.queue_draw()
+
+    def step(self, dt):
+        """Moves the graph on by dt seconds. Returns True while it is moving."""
+        if not self.animate:
+            return False
+        self.clock += dt
+        self.slide = min(1.0, self.slide + dt / SPARK_SLIDE)
+        self.waited += dt
+        if self.waited >= 1.0 / SPARK_FPS - 0.004:
+            self.waited = 0.0
+            self.area.queue_draw()
+        return True
+
+    def on_draw(self, area, cr):
+        guarded(f"draw {self.kind}", self.paint, area, cr)  # a bug draws nothing; it never raises
+        return False
+
+    def trend(self):
+        """(arrow, change) of the newest reading against ten readings ago, or None."""
+        if len(self.values) < 4:
+            return None
+        change = self.values[-1] - self.values[max(0, len(self.values) - 11)]
+        decimals = SPARK_DECIMALS.get(self.key, 0)
+        if round(abs(change), decimals) == 0:
+            return "▬", 0.0
+        return ("▲" if change > 0 else "▼"), change
+
+    def bounds(self, shown):
+        low, high = min(shown), max(shown)
+        span = max(SPARK_MIN_SPAN.get(self.key, SPARK_SPAN_DEFAULT), (high - low) * 1.2)
+        middle = (low + high) / 2
+        low = middle - span / 2
+        if self.key != "cpu_temp" and low < 0:  # loads, memory and watts do not go below zero
+            low = 0.0
+        return low, low + span
+
+    def paint(self, area, cr):
+        import cairo
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        if w < 20 or h < 14 or not self.values:
+            return
+        ink = area.get_style_context().get_color(self.ui.Gtk.StateFlags.NORMAL)
+        ink = (ink.red, ink.green, ink.blue)
+        eased = 1.0 - (1.0 - self.slide) ** 3
+        shown = list(self.values)
+        if self.before is not None and len(shown) > 1:  # the end of the line eases to the new value
+            shown[-1] = self.before + (shown[-1] - self.before) * eased
+        colour = spark_colour(self.key, shown[-1])
+        low, high = self.bounds(shown)
+        pad_top, pad_bottom = 14, 4
+        gh = h - pad_top - pad_bottom
+        step_x = w / (SPARK_SLOTS - 1)
+        shift = step_x * (1.0 - eased) if len(shown) > 1 else 0.0  # slides left as it settles
+        last = len(shown) - 1
+        points = [(w - (last - i) * step_x + shift,
+                   pad_top + gh * (1.0 - (v - low) / (high - low))) for i, v in enumerate(shown)]
+        cr.save()
+        cr.rectangle(0, 0, w, h)
+        cr.clip()
+        cr.set_source_rgba(*ink, 0.10)  # quiet baseline
+        cr.set_line_width(1)
+        cr.set_dash([2, 4])
+        cr.move_to(0, h - 2.5)
+        cr.line_to(w, h - 2.5)
+        cr.stroke()
+        cr.set_dash([])
+        if len(points) > 1:
+            cr.new_path()
+            cr.move_to(points[0][0], h)
+            for x, y in points:
+                cr.line_to(x, y)
+            cr.line_to(points[-1][0], h)
+            cr.close_path()
+            fade = cairo.LinearGradient(0, pad_top, 0, h)
+            fade.add_color_stop_rgba(0, *colour, 0.30)
+            fade.add_color_stop_rgba(1, *colour, 0.0)
+            cr.set_source(fade)
+            cr.fill()
+            cr.new_path()
+            for index, (x, y) in enumerate(points):
+                (cr.move_to if index == 0 else cr.line_to)(x, y)
+            cr.set_source_rgb(*colour)
+            cr.set_line_width(1.8)
+            cr.set_line_join(METER_ROUND)
+            cr.set_line_cap(METER_ROUND)
+            cr.stroke()
+        x, y = points[-1]
+        x = min(x, w - 5)  # the dot stays inside the card while the line slides in
+        pulse = 0.5 + 0.5 * math.sin(self.clock * 3.2) if self.animate else 0.0
+        cr.set_source_rgba(*colour, 0.18 + 0.20 * pulse)
+        cr.arc(x, y, 4.5 + 2.0 * pulse, 0, 2 * math.pi)
+        cr.fill()
+        cr.set_source_rgb(*colour)
+        cr.arc(x, y, 2.4, 0, 2 * math.pi)
+        cr.fill()
+        cr.restore()
+        trend = self.trend()
+        if trend:
+            arrow, change = trend
+            decimals = SPARK_DECIMALS.get(self.key, 0)
+            text = arrow if arrow == "▬" else f"{arrow} {abs(change):.{decimals}f}{SPARK_UNITS[self.key]}"
+            cr.set_font_size(10)
+            cr.set_source_rgba(*ink, 0.55)
+            cr.move_to(2, 10)
+            cr.show_text(text)
 # ------------------------------------------------------------ slim animated scrollbar
 # Replaces the classic scrollbar on every tab. The page scrolls as before (wheel, touchpad,
 # keys, Tab focus); this draws a thin thumb on the right that fades in while you scroll,
@@ -6165,6 +6390,114 @@ class SubWindowsMixin(SubCpuTempMixin, SubCpuLoadMixin, SubMemoryMixin, SubGpuMi
     def update_subwindows(self, data):
         for key in list(self.subwindows):
             self.update_subwindow(key, data)
+# ---------------------------------------------- a Dashboard number that counts to its new value
+
+class LiveNumber:
+    """Shows a card's big number and eases it to each new reading instead of jumping.
+
+    Words such as "Sleep" or "n/a" are shown straight away. With GTK animations switched off
+    every number is shown straight away too."""
+
+    kind = "number"
+    area = None  # nothing to hide or redraw: the label is the widget
+
+    def __init__(self, ui, label):
+        self.ui = ui
+        self.label = label
+        self.target = None
+        self.shown = None
+        self.decimals = 0
+        self.unit = ""
+        self.text = None
+
+    def set(self, number, unit=""):
+        self.unit = unit
+        try:
+            target = float(number)
+        except (TypeError, ValueError):
+            self.target = self.shown = None
+            self.render(str(number))
+            return
+        self.decimals = len(number.split(".")[1]) if "." in number else 0
+        settings = self.ui.Gtk.Settings.get_default()
+        animate = settings is None or bool(settings.get_property("gtk-enable-animations"))
+        self.target = target
+        if self.shown is None or not animate:
+            self.shown = target
+            self.render()
+
+    def step(self, dt):
+        """Moves the number on by dt seconds. Returns True while it is still counting."""
+        if self.shown is None or self.shown == self.target:
+            return False
+        self.shown += (self.target - self.shown) * (1.0 - math.exp(-9.0 * dt))
+        if abs(self.target - self.shown) < 0.5 * 10 ** -self.decimals:
+            self.shown = self.target
+        self.render()
+        return self.shown != self.target
+
+    def render(self, words=None):
+        number = words if words is not None else f"{self.shown:.{self.decimals}f}"
+        text = number + "\0" + self.unit
+        if text == self.text:  # nothing changed: do not make GTK lay the label out again
+            return
+        self.text = text
+        markup = self.ui.GLib.markup_escape_text(number)
+        if self.unit:
+            markup += f'<span size="small" alpha="65%"> {self.ui.GLib.markup_escape_text(self.unit)}</span>'
+        self.label.set_markup(markup)
+class LiveDashboardMixin:
+    """What makes the Dashboard feel alive: a live graph on every card, numbers that count to
+    their new value and card edges that turn amber or red when a reading gets high."""
+
+    def build_live_card(self, box, key, body=None):
+        """Makes a card's live graph and remembers the card for its edge colour. The graph goes
+        under the picture unless `body` is given: then the caller places it."""
+        spark = MiniSpark(self, key)
+        self.live_items.append(spark)
+        self.sparks[key] = spark
+        self.dash_boxes[key] = box
+        box.get_style_context().add_class("card-live")
+        if body is None:
+            self.add(box, spark.area)
+        return spark
+
+    def adapt_on_resize(self, body, overlay, spark):
+        """A wide card puts the picture on the left and the graph on the right; a narrow one
+        stacks them. The change waits for GTK to finish laying out, and has a gap between going
+        sideways (400 px) and back (360 px) so a card on the edge cannot flicker."""
+        Gtk = self.Gtk
+
+        def apply():
+            wide = body.get_allocated_width() >= (360 if body.get_orientation() == Gtk.Orientation.HORIZONTAL else 400)
+            if wide == (body.get_orientation() == Gtk.Orientation.HORIZONTAL):
+                return False
+            body.set_orientation(Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL)
+            body.set_child_packing(overlay, not wide, not wide, 0, Gtk.PackType.START)
+            body.set_child_packing(spark.area, wide, wide, 0, Gtk.PackType.START)
+            spark.area.set_valign(Gtk.Align.CENTER if wide else Gtk.Align.FILL)
+            spark.area.set_size_request(-1, 76 if wide else 40)
+            return False
+
+        body.connect("size-allocate", lambda *_: self.GLib.idle_add(apply))
+
+    def live_number(self, key, label):
+        number = LiveNumber(self, label)
+        self.live_numbers[key] = number
+        self.live_items.append(number)
+
+    def show_live(self, data):
+        """Feeds the live graphs and sets the edge colour of every card."""
+        history = self.metric_history
+        values = live_values(data)
+        battery = data.get("battery") or {}
+        charging = battery.get("status") == "Charging"
+        for key, spark in self.sparks.items():
+            spark.set_series(history.series(key), history.count(key))
+            level = card_severity(key, values.get(key), charging)
+            box = self.dash_boxes[key]
+            self.flag(box, "card-warm", level == 1)
+            self.flag(box, "card-hot", level == 2)
 class DashboardMixin:
     """Dashboard tab (stats, fans, presets)."""
 
@@ -6183,19 +6516,14 @@ class DashboardMixin:
         self.dash_gpu_mode = None
         self.dash_cards = {}
         self.stats = {}
-        for index, (key, title) in enumerate([
-            ("cpu_temp", "CPU temperature"), ("cpu_use", "CPU load"), ("memory", "Memory"),
-        ]):
-            box = self.vbox(6)
-            box.get_style_context().add_class("card")
-            self.build_meter_card(box, key, title)
-            grid.attach(self.clickable_card(key, box), index * 2, 0, 2, 1)
         for key, title in (
+            ("cpu_temp", "CPU temperature"), ("cpu_use", "CPU load"), ("memory", "Memory"),
             ("igpu", "iGPU load"), ("dgpu", "dGPU load"), ("vram", "VRAM"),
             ("battery", "Battery"), ("watts", "Battery power"), ("fans", "Fans"),
         ):
             box = self.vbox(6)
             box.get_style_context().add_class("card")
+            box.get_style_context().add_class(f"k-{key}")  # its own colour and shape
             if key == "fans":
                 self.add(box, self.label(title, "muted"))
                 self.build_fan_card(box)
@@ -6225,18 +6553,20 @@ class DashboardMixin:
         for widget in self.dash_cards.values():
             if widget.get_parent() is grid:
                 grid.remove(widget)
-        layouts = {
-            "igpu": [("igpu", 0, 1, 3), ("battery", 3, 1, 3), ("watts", 0, 2, 6), ("fans", 0, 3, 6)],
-            "hybrid": [("igpu", 0, 1, 2), ("dgpu", 2, 1, 2), ("vram", 4, 1, 2),
-                       ("battery", 0, 2, 2), ("watts", 2, 2, 4), ("fans", 0, 3, 6)],
-            "dgpu": [("dgpu", 0, 1, 3), ("vram", 3, 1, 3),
-                     ("battery", 0, 2, 2), ("watts", 2, 2, 4), ("fans", 0, 3, 6)],
+        top = [("cpu_temp", 0, 0, 3, 2), ("cpu_use", 3, 0, 3, 1), ("memory", 3, 1, 3, 1)]
+        layouts = {  # different sizes on purpose: one big card, tall and wide ones, small ones
+            "igpu": top + [("igpu", 0, 2, 4, 1), ("battery", 4, 2, 2, 2), ("watts", 0, 3, 4, 1),
+                           ("fans", 0, 4, 6, 1)],
+            "hybrid": top + [("dgpu", 0, 2, 4, 1), ("battery", 4, 2, 2, 2), ("igpu", 0, 3, 2, 1),
+                             ("vram", 2, 3, 2, 1), ("watts", 0, 4, 6, 1), ("fans", 0, 5, 6, 1)],
+            "dgpu": top + [("dgpu", 0, 2, 4, 1), ("battery", 4, 2, 2, 2), ("vram", 0, 3, 4, 1),
+                           ("watts", 0, 4, 6, 1), ("fans", 0, 5, 6, 1)],
         }
         shown = {k for k, *_ in layouts[mode]}
         for key, widget in self.dash_cards.items():
             self.visible(widget, key in shown)
-        for key, col, row, width in layouts[mode]:
-            grid.attach(self.dash_cards[key], col, row, width, 1)
+        for key, col, row, width, height in layouts[mode]:
+            grid.attach(self.dash_cards[key], col, row, width, height)
 
     def clickable_card(self, key, box):
         """Wraps a dashboard meter card so clicking anywhere on it opens its sub-window."""
@@ -6281,11 +6611,15 @@ class DashboardMixin:
         value.set_line_wrap(False)
         if key in ("cpu_temp", "cpu_use", "memory", "igpu", "dgpu", "vram"):
             value.get_style_context().add_class("gauge")
+        if key == "cpu_temp":
+            value.get_style_context().add_class("hero")  # the big card gets a bigger number
+        self.live_number(key, value)
         if key == "watts":  # the big number sits above the waves, which fill the card's width
             self.add(box, value)
             art.area.set_hexpand(True)
             self.add(box, art.area)
-        else:  # the number sits in the picture: in the middle, or above the battery
+            self.build_live_card(box, key)
+        else:  # the number sits in the picture; a wide card puts the graph beside the picture
             overlay = self.Gtk.Overlay()
             overlay.add(art.area)
             value.set_halign(Align.CENTER)
@@ -6293,7 +6627,12 @@ class DashboardMixin:
             value.set_margin_top(4)
             overlay.add_overlay(value)
             overlay.set_overlay_pass_through(value, True)
-            self.add(box, overlay)
+            body = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=10)
+            body.pack_start(overlay, True, True, 0)
+            spark = self.build_live_card(box, key, body)
+            body.pack_start(spark.area, False, False, 0)
+            box.pack_start(body, True, True, 0)
+            self.adapt_on_resize(body, overlay, spark)
         self.stats[key] = (value, art, pill)
 class FanCardMixin:
     """Dashboard fan box: CPU fan on the left, temperatures in the middle, GPU fan on the right."""
@@ -6862,7 +7201,7 @@ class RefreshMixin:
     """Periodic refresh. show_data() hands the new data to the show_* mixins."""
 
     # ---- refresh
-    PANELS = ("show_stats", "show_fans", "show_source", "show_profile", "show_charge", "show_idle",
+    PANELS = ("show_stats", "show_live", "show_fans", "show_source", "show_profile", "show_charge", "show_idle",
               "show_health", "show_screen", "show_light", "show_keyboard", "show_toggles",
               "show_gpu", "show_auto")
 
@@ -6878,7 +7217,7 @@ class RefreshMixin:
         self.spin_last = now
         if self.stack.get_visible_child_name() == "dashboard" and self.window.is_visible():
             # each picture on its own: one broken picture cannot stop the others
-            for item in (*self.fan_wheels, *self.meter_arts):
+            for item in (*self.fan_wheels, *self.meter_arts, *getattr(self, "live_items", ())):
                 area = getattr(item, "area", None)
                 if area is not None and not getattr(area, "get_visible", lambda: True)():
                     continue
@@ -6886,9 +7225,19 @@ class RefreshMixin:
                 guarded(name, item.step, dt, limit=5)
 
     def tick(self):
+        """Runs every second. The Dashboard is read every second so it feels live; the other
+        tabs only every second tick, which is plenty for them and kinder to the battery."""
         guarded("theme check", self.check_theme)
-        guarded("refresh", self.refresh)
+        self.ticks = getattr(self, "ticks", 0) + 1
+        if self.on_dashboard() or self.ticks % 2 == 0:
+            guarded("refresh", self.refresh)
         return True  # keeps the timer alive whatever happened
+
+    def on_dashboard(self):
+        try:
+            return self.stack.get_visible_child_name() == "dashboard" and self.window.is_visible()
+        except Exception:
+            return False
 
     def check_theme(self):
         if self.load_theme():  # the file watcher is normally first; this is the safety net
@@ -6925,10 +7274,14 @@ class RefreshMixin:
 
         `level` is 0 to 1 for the picture, or None when the machine gives no reading."""
         value, art, pill_label = self.stats[key]
-        text = self.GLib.markup_escape_text(number)
-        if unit:
-            text += f'<span size="small" alpha="65%"> {self.GLib.markup_escape_text(unit)}</span>'
-        value.set_markup(text)
+        live = getattr(self, "live_numbers", {}).get(key)
+        if live is not None:  # counts up or down to the new number
+            live.set(number, unit)
+        else:
+            text = self.GLib.markup_escape_text(number)
+            if unit:
+                text += f'<span size="small" alpha="65%"> {self.GLib.markup_escape_text(unit)}</span>'
+            value.set_markup(text)
         art.set_reading(level, charging)
         if pill is not None:
             pill_label.set_text(pill)
@@ -7196,7 +7549,7 @@ class WindowFitMixin:
 
 class Window(
         WidgetsMixin, ChromeMixin, PluginsMixin, ActionsMixin, ThemeMixin, EventsMixin,
-        WindowFitMixin, DashboardMixin, FanCardMixin, SubWindowsMixin, PowerMixin,
+        WindowFitMixin, DashboardMixin, LiveDashboardMixin, FanCardMixin, SubWindowsMixin, PowerMixin,
         SmartSwitchMixin, SmartSwitchViewMixin, SmartSwitchEventsMixin,
         DisplayMixin, BackgroundPickerMixin, BrightnessMixin,
         GraphicsMixin, GpuModeMixin, SystemMixin,
@@ -7225,6 +7578,10 @@ class Window(
         self.scenes_on = False
         self.fan_wheels = []
         self.meter_arts = []  # the animated pictures on the Dashboard cards
+        self.live_items = []  # live graphs and counting numbers: moved on with the pictures
+        self.sparks = {}  # card -> its live graph
+        self.dash_boxes = {}  # card -> the box whose edge changes colour
+        self.live_numbers = {}  # card -> its counting number
         self.sys_report = []  # System tab: sections read from the machine
         self.sys_extra = {}  # ...and rows the buttons added (memory modules, NVIDIA memory)
         self.sys_all = []
@@ -7276,7 +7633,7 @@ class Window(
         self.refresh()
         self.refresh_gpu_mode()
         self.watch_theme()  # follow HyDE at once; the tick below is the fallback
-        GLib.timeout_add_seconds(2, self.tick)
+        GLib.timeout_add_seconds(1, self.tick)
         GLib.timeout_add(16, self.spin)  # about 60 frames per second
         if load_auto()["enabled"]:
             start_daemon()  # keeps switching after this window is closed

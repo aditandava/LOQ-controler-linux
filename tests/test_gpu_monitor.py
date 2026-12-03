@@ -203,7 +203,7 @@ class GpuDashboardAndSubwindowTests(unittest.TestCase):
             def __init__(self):
                 self.dash_grid = MagicMock()
                 self.dash_gpu_mode = None
-                self.dash_cards = {k: MagicMock() for k in ("igpu", "dgpu", "vram", "battery", "watts", "fans")}
+                self.dash_cards = {k: MagicMock() for k in ("cpu_temp", "cpu_use", "memory", "igpu", "dgpu", "vram", "battery", "watts", "fans")}
                 self.shown = {}
 
             def visible(self, widget, show):

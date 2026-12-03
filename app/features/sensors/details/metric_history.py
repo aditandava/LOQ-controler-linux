@@ -1,6 +1,6 @@
 # -------------------------------------------------- Dashboard sub-window rolling history
 
-MAX_HISTORY = 60  # samples (~2 minutes at 2 s refresh)
+MAX_HISTORY = 120  # samples (~2 minutes at the Dashboard's 1 s refresh)
 
 
 class MetricHistory:
@@ -27,6 +27,11 @@ class MetricHistory:
             stat[1] += value
             stat[2] += 1
             stat[3] = max(stat[3], value)
+
+    def count(self, key):
+        """How many readings have been pushed for `key`: grows by one with every new reading."""
+        stat = self.stats.get(key)
+        return stat[2] if stat else 0
 
     def series(self, key):
         return list(self.samples.get(key, ()))

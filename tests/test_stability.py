@@ -82,7 +82,7 @@ class StabilityTests(unittest.TestCase):
         host.show_stats = MagicMock(side_effect=KeyError("battery"))
         host.show_data({})
         self.assertEqual(seen, [n for n in app.RefreshMixin.PANELS if n != "show_stats"])
-        self.assertEqual(len(app.RefreshMixin.PANELS), 13)
+        self.assertEqual(len(app.RefreshMixin.PANELS), 14)
 
     def test_tick_always_returns_true(self):
         host = self.make_host([], [])

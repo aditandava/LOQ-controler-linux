@@ -39,7 +39,7 @@ class UndefinedNameTests(unittest.TestCase):
         fake.METER_KINDS = app.DashboardMixin.METER_KINDS
         fake.clickable_card.side_effect = lambda key, box: box
         app.DashboardMixin.build_dashboard(fake)
-        self.assertEqual(set(fake.dash_cards), {"igpu", "dgpu", "vram", "battery", "watts", "fans"})
+        self.assertEqual(set(fake.dash_cards), {"cpu_temp", "cpu_use", "memory", "igpu", "dgpu", "vram", "battery", "watts", "fans"})
 
 
 if __name__ == "__main__":

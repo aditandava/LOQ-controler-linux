@@ -2,7 +2,7 @@
 
 class Window(
         WidgetsMixin, ChromeMixin, PluginsMixin, ActionsMixin, ThemeMixin, EventsMixin,
-        WindowFitMixin, DashboardMixin, FanCardMixin, SubWindowsMixin, PowerMixin,
+        WindowFitMixin, DashboardMixin, LiveDashboardMixin, FanCardMixin, SubWindowsMixin, PowerMixin,
         SmartSwitchMixin, SmartSwitchViewMixin, SmartSwitchEventsMixin,
         DisplayMixin, BackgroundPickerMixin, BrightnessMixin,
         GraphicsMixin, GpuModeMixin, SystemMixin,
@@ -31,6 +31,10 @@ class Window(
         self.scenes_on = False
         self.fan_wheels = []
         self.meter_arts = []  # the animated pictures on the Dashboard cards
+        self.live_items = []  # live graphs and counting numbers: moved on with the pictures
+        self.sparks = {}  # card -> its live graph
+        self.dash_boxes = {}  # card -> the box whose edge changes colour
+        self.live_numbers = {}  # card -> its counting number
         self.sys_report = []  # System tab: sections read from the machine
         self.sys_extra = {}  # ...and rows the buttons added (memory modules, NVIDIA memory)
         self.sys_all = []
@@ -82,7 +86,7 @@ class Window(
         self.refresh()
         self.refresh_gpu_mode()
         self.watch_theme()  # follow HyDE at once; the tick below is the fallback
-        GLib.timeout_add_seconds(2, self.tick)
+        GLib.timeout_add_seconds(1, self.tick)
         GLib.timeout_add(16, self.spin)  # about 60 frames per second
         if load_auto()["enabled"]:
             start_daemon()  # keeps switching after this window is closed

@@ -105,6 +105,8 @@ ui/theme/rules/smart_switch.py
 ui/theme/rules/switch.py
 ui/theme/rules/menu.py
 ui/theme/rules/subwindow.py
+ui/theme/rules/live.py
+ui/theme/rules/bento.py
 ui/theme/rules/combined.py
 ui/theme/build.py
 @generated:wallpapers
@@ -167,6 +169,8 @@ ui/meters/power/power_points.py
 ui/meters/power/draw_meter_power.py
 ui/meters/widget/meter_draw.py
 ui/meters/widget/meter_art.py
+ui/meters/spark/spark_style.py
+ui/meters/spark/mini_spark.py
 ui/window/widgets/slim_scroll/constants.py
 ui/window/widgets/slim_scroll/maths/scroll_ease.py
 ui/window/widgets/slim_scroll/maths/value_for_thumb.py
@@ -194,6 +198,8 @@ ui/window/subwindows/battery.py
 ui/window/subwindows/battery.py
 ui/window/subwindows/power.py
 ui/window/subwindows/manager.py
+ui/window/live/live_number.py
+ui/window/live/dashboard_live.py
 ui/window/tabs/dashboard.py
 ui/window/tabs/fan_card.py
 ui/window/tabs/power.py
