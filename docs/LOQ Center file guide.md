@@ -36,24 +36,24 @@ Switching is turned off on Ryzen 5 7235HS, Ryzen 7 7435HS and Intel Arc models.
 
 ### Small modules
 
-Every part file is kept small: one job per file, about 30 lines at most. A part that used to be a larger file is now a folder of the same name, and its pieces are listed in the manifest in the same order. A piece is named after its first definition, and pieces are cut only between top-level definitions, so each one compiles on its own. Joining them gives the same text as before, so the five built files are byte for byte unchanged. A function or class longer than 30 lines (the window and RGB tab mixins, a few drawing functions, the cooling functions) stays in one file, because a class cannot be cut across files. See `docs/ARCHITECTURE.md` for how to add or split a module.
+Every part file is kept small: one job per file, about 30 lines at most. A part that used to be a larger file is now a folder of the same name, and its pieces are listed in the manifest in the same order. A piece is named after its first definition. Functions are cut only between top-level definitions. A large class is cut into several small mixin classes (for example `FanWheelInitMixin`, `FanWheelSpinMixin` and `FanWheelPaintMixin`), and the last piece of the folder joins them again under the original name (`class FanWheel(...)`), so the rest of the program does not change. Only a single function longer than 30 lines stays whole (`Window.__init__`, `ask_gpu`, the GPU compute update, a few drawing functions, the cooling functions), because one function cannot be cut across files. See `docs/ARCHITECTURE.md` for how to add or split a module.
 
 ## Sizes
 
-All 263 unit tests run without failures, though firmware-specific hardware paths remain unverified on real hardware. The `app/` folder now holds 212 Python part files (plus `manifest.txt`), `helper/` holds 50, `installer/` holds 23, and the RGB plugin holds 39.
+All 275 unit tests run without failures, though firmware-specific hardware paths remain unverified on real hardware. The `app/` folder now holds 262 Python part files (plus `manifest.txt`), `helper/` holds 50, `installer/` holds 23, and the RGB plugin holds 48.
 
 | Folder | Files | Bytes | Lines | Holds |
 | --- | --- | --- | --- | --- |
-| `src/` | 4 | 438,535 | 8,623 | Built files the installer installs |
-| `app/` | 213 | 310,111 | 7,434 | The window and its logic (small parts) |
+| `src/` | 4 | 452,983 | 8,881 | Built files the installer installs |
+| `app/` | 263 | 330,576 | 7,817 | The window and its logic (small parts) |
 | `tests/` | 44 | 159,708 | 3,663 | Automated tests |
-| (top level) | 6 | 116,926 | 2,759 | README, licence, installers, Makefile |
-| `plugins/` | 49 | 100,355 | 2,694 | RGB keyboard plugin |
+| (top level) | 6 | 117,327 | 2,751 | README, licence, installers, Makefile |
+| `plugins/` | 58 | 101,469 | 2,687 | RGB keyboard plugin |
 | `assets/` | 8 | 84,222 | 223 | Wallpapers, permissions, theme template |
 | `docs/` | 2 | 58,607+ | 744+ | Architecture notes and this file guide |
 | `helper/` | 51 | 49,104 | 1,304 | Root helper (small parts) |
 | `installer/` | 24 | 19,988 | 501 | Installer parts (small parts) |
-| `tools/` | 7 | 6,004 | 155 | Build and check scripts |
+| `tools/` | 7 | 6,183 | 158 | Build and check scripts |
 | `icon/` | 1 | 1,790 | 40 | App icon |
 
 ### Built files
@@ -62,17 +62,17 @@ These are generated from the part files, so edit the parts, not these.
 
 | File | Bytes | Lines | Built from |
 | --- | --- | --- | --- |
-| `src/loq-center` | 387,717 | 7,305 | `app/` plus the wallpapers |
+| `src/loq-center` | 402,165 | 7,563 | `app/` plus the wallpapers |
 | `src/loq-center-helper` | 47,636 | 1,252 | `helper/` |
 | `src/dev.loqcenter.policy` | 2,348 | 49 | Copy of the file in `assets/` |
 | `src/loq-center.dcol` | 834 | 17 | Copy of the file in `assets/` |
 | `loq_controller_install.sh` | 19,470 | 476 | `installer/` |
-| `loq_rgb.sh` | 52,929 | 1,394 | RGB installer parts, rules and plugin |
-| `plugins/rgb/rgb.py` | 46,104 | 1,249 | `plugins/rgb/parts/` |
+| `loq_rgb.sh` | 53,310 | 1,386 | RGB installer parts, rules and plugin |
+| `plugins/rgb/rgb.py` | 46,485 | 1,241 | `plugins/rgb/parts/` |
 
 ## app/ (the window)
 
-212 small Python files, joined into `src/loq-center`. It runs as your normal user. Each file holds one function, one small class or a few related constants, so any change touches a few lines in one place. A bold row is the old larger file; the rows under it are its pieces, in join order.
+262 small Python files, joined into `src/loq-center`. It runs as your normal user. Each file holds one function, one small class or a few related constants, so any change touches a few lines in one place. A bold row is the old larger file; the rows under it are its pieces, in join order.
 
 ### core/
 
@@ -148,6 +148,17 @@ These are generated from the part files, so edit the parts, not these.
 | **`features/sensors/gpu_temp/`** | | | GPU temperature |
 | `features/sensors/gpu_temp/gpu_temp_every.py` | 15 | 599 | Defines `GPU_TEMP_EVERY`, `hwmon_gpu_temperature` |
 | `features/sensors/gpu_temp/gpu_temp.py` | 27 | 1,137 | GPU temperature for the Dashboard. It never wakes a sleeping NVIDIA GPU |
+| **`features/sensors/gpu_monitor/`** | | | GPU load, clocks and VRAM for every vendor |
+| `features/sensors/gpu_monitor/gpu_monitor.py` | 66 | 3,287 | `GpuMonitor`: iGPU, dGPU and VRAM readings without waking a sleeping NVIDIA GPU |
+| `features/sensors/gpu_monitor/gpu_inventory.py` | 17 | 751 | Finds the GPUs and the active graphics mode (`igpu`, `hybrid`, `dgpu`) from sysfs only |
+| `features/sensors/gpu_monitor/gpu_classify.py` | 41 | 1,291 | Builds a record per GPU and tells integrated from discrete |
+| `features/sensors/gpu_monitor/gpu_drm_helpers.py` | 44 | 1,475 | DRM card lookup and whether the panel is wired to the dGPU |
+| `features/sensors/gpu_monitor/gpu_card_name.py` | 15 | 791 | Readable GPU name from `pci.ids`, without waking the device |
+| `features/sensors/gpu_monitor/gpu_hwmon_read.py` | 27 | 892 | Temperature, power and fan values from a GPU's `hwmon` |
+| `features/sensors/gpu_monitor/intel_gpu_read.py` | 78 | 3,323 | Intel i915 / xe load, clocks and sensors from sysfs |
+| `features/sensors/gpu_monitor/amd_gpu_read.py` | 67 | 2,702 | AMD amdgpu load, DPM clocks, sensors and VRAM from sysfs |
+| `features/sensors/gpu_monitor/nvidia_gpu_helpers.py` | 73 | 3,029 | `nvidia-smi` field lists and number parsing |
+| `features/sensors/gpu_monitor/nvidia_gpu_read.py` | 50 | 2,959 | NVIDIA load, VRAM, clocks, power and processes (`nvidia-smi`, `hwmon` fallback) |
 | **`features/sensors/system/`** | | | CPU load, memory and a snapshot of all readings |
 | `features/sensors/system/cpu_meter.py` | 28 | 905 | Defines `CpuMeter`, `memory_info` |
 | `features/sensors/system/snapshot.py` | 14 | 747 | Defines `snapshot` (with optional on-demand sub-window `details`) |
@@ -214,23 +225,58 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/window/widgets/slim_scroll/drawing/slim_scroll_drawing_mixin.py` | 33 | 1,346 | Paints the track and the thumb |
 | `ui/window/widgets/slim_scroll/widget.py` | 50 | 2,463 | A scrolled window with the slim scrollbar on top. Put `.overlay` where the page goes |
 | `ui/window/widgets/basic.py` | 57 | 1,756 | Small widget builders and show/hide |
-| `ui/window/widgets/logo.py` | 161 | 6,188 | The LOQ mark beside the title: draws the icon without its background, shows the version on hover and opens the GitHub page on click |
+| **`ui/window/widgets/logo/`** | | | The LOQ mark beside the title: draws the icon without its background, shows the version on hover and opens the GitHub page on click |
+| `ui/window/widgets/logo/logo_constants.py` | 20 | 681 | Defines `REPO_URL`, `LOGO_ARCS`, `LOGO_CORE`, `LOGO_RING`, `LOGO_BROWSERS` |
+| `ui/window/widgets/logo/page_commands.py` | 31 | 1,298 | Defines `page_commands`, `run_page_commands` |
+| `ui/window/widgets/logo/logo_rgb.py` | 46 | 1,727 | Defines `logo_rgb`, `draw_logo` |
+| `ui/window/widgets/logo/logo_button_draw.py` | 29 | 1,359 | `LogoDrawMixin`: `__init__`, `on_draw`, `on_realize` |
+| `ui/window/widgets/logo/logo_button_pointer.py` | 10 | 249 | `LogoPointerMixin`: `set_hover`, `on_release` |
+| `ui/window/widgets/logo/open_page.py` | 21 | 790 | `LogoOpenMixin`: `open_page`, `page_failed` |
+| `ui/window/widgets/logo/logo_button.py` | 3 | 194 | `LogoButton` joins the pieces above into one class |
 | `ui/window/widgets/chrome.py` | 26 | 913 | Window frame: title row, tab bar, status line |
 | `ui/window/widgets/plugins.py` | 27 | 1,092 | Plugin loading and plugin CSS |
 | `ui/window/actions.py` | 65 | 2,112 | Background work, busy state, status line and dialogs |
-| `ui/window/theme_loader.py` | 91 | 3,842 | Loading the CSS and the per-tab wallpaper, and following HyDE as it changes them |
+| **`ui/window/theme_loader/`** | | | Loading the CSS and the per-tab wallpaper, and following HyDE as it changes them |
+| `ui/window/theme_loader/load_theme.py` | 48 | 2,024 | `ThemeLoadMixin`: `load_theme`, `apply_scene` |
+| `ui/window/theme_loader/on_theme_change.py` | 39 | 1,749 | `ThemeWatchMixin`: `on_theme_change`, `notify_theme`, `watch_theme`, `on_theme_file` … |
+| `ui/window/theme_loader/theme_mixin.py` | 2 | 143 | `ThemeMixin` joins the pieces above into one class |
 | `ui/window/events.py` | 16 | 396 | Window key and close handlers |
 | **`ui/window/subwindows/`** | | | Clickable Dashboard card sub-windows (rolling charts, breakdowns, quick actions) |
-| `ui/window/subwindows/sparkline.py` | 114 | 4,097 | Cairo rolling line-and-area sparkline widget (`SparklineWidget`) |
+| **`ui/window/subwindows/sparkline/`** | | | Cairo rolling line-and-area sparkline widget (`SparklineWidget`) |
+| `ui/window/subwindows/sparkline/sparkline_setup.py` | 43 | 1,595 | `SparklineSetupMixin`: `__init__`, `set_series`, `on_draw`, `paint` |
+| `ui/window/subwindows/sparkline/bounds.py` | 27 | 1,000 | `SparklineMathMixin`: `_bounds`, `_points`, `_draw_guides` |
+| `ui/window/subwindows/sparkline/draw_curve.py` | 40 | 1,376 | `SparklineCurveMixin`: `_draw_curve`, `_draw_bounds_text` |
+| `ui/window/subwindows/sparkline/sparkline_widget.py` | 2 | 172 | `SparklineWidget` joins the pieces above into one class |
 | `ui/window/subwindows/core_bars.py` | 61 | 2,501 | Cairo per-core CPU usage bar grid (`CoreBarsWidget`) |
-| `ui/window/subwindows/helpers.py` | 78 | 2,857 | Sub-window colours, summary formatting, grid builder and `WrapChoice` |
+| **`ui/window/subwindows/helpers/`** | | | Sub-window colours, summary formatting, grid builder and `WrapChoice` |
+| `ui/window/subwindows/helpers/subwindow_titles.py` | 12 | 345 | Defines `SUBWINDOW_TITLES` |
+| `ui/window/subwindows/helpers/subwin_color.py` | 23 | 832 | Defines `subwin_color`, `subwin_summary_text` |
+| `ui/window/subwindows/helpers/subwin_fill_grid.py` | 18 | 618 | Defines `subwin_fill_grid` |
+| `ui/window/subwindows/helpers/wrap_choice.py` | 28 | 1,306 | `WrapChoice`: `__init__`, `update` |
 | `ui/window/subwindows/cpu_temp.py` | 58 | 2,844 | CPU Temperature sub-window builder and live updater |
 | `ui/window/subwindows/cpu_load.py` | 65 | 3,382 | CPU Load sub-window builder and live updater |
 | `ui/window/subwindows/memory.py` | 61 | 2,963 | Memory sub-window builder and live updater |
+| **`ui/window/subwindows/gpu/`** | | | iGPU, dGPU and VRAM sub-windows: builders and live updaters (`SubGpuMixin`) |
+| `ui/window/subwindows/gpu/gpu_mode_words.py` | 1 | 82 | Defines `_GPU_MODE_WORDS` |
+| `ui/window/subwindows/gpu/fmt_mhz.py` | 8 | 207 | Defines `_fmt_mhz`, `_fmt_mib` |
+| `ui/window/subwindows/gpu/build_gpu_subwin.py` | 37 | 1,694 | `SubGpuBuildMixin`: `_build_gpu_subwin`, `build_sub_igpu`, `build_sub_dgpu`, `build_sub_vram` |
+| `ui/window/subwindows/gpu/update_clock_card.py` | 34 | 1,632 | `SubGpuCardsMixin`: `_update_clock_card`, `_update_gpu_procs` |
+| `ui/window/subwindows/gpu/update_gpu_compute.py` | 71 | 3,926 | `SubGpuComputeMixin`: `_update_gpu_compute` |
+| `ui/window/subwindows/gpu/update_sub_igpu.py` | 8 | 390 | `SubGpuUpdateMixin`: `update_sub_igpu`, `update_sub_dgpu` |
+| `ui/window/subwindows/gpu/update_sub_vram.py` | 54 | 2,759 | `SubGpuVramMixin`: `update_sub_vram` |
+| `ui/window/subwindows/gpu/sub_gpu_mixin.py` | 2 | 181 | `SubGpuMixin` joins the pieces above into one class |
 | `ui/window/subwindows/battery.py` | 76 | 3,826 | Battery sub-window builder and live updater |
 | `ui/window/subwindows/power.py` | 67 | 3,352 | Battery Power sub-window builder and live updater |
-| `ui/window/subwindows/manager.py` | 101 | 4,001 | Opens, pins, closes and updates Dashboard detail sub-windows (`SubWindowsMixin`) |
-| `ui/window/tabs/dashboard.py` | 98 | 4,484 | Dashboard tab (clickable stats cards, fans, presets) |
+| **`ui/window/subwindows/manager/`** | | | Opens, pins, closes and updates Dashboard detail sub-windows (`SubWindowsMixin`) |
+| `ui/window/subwindows/manager/subwin_hero_card.py` | 32 | 1,430 | `SubWindowsLayoutMixin`: `subwin_hero_card`, `subwin_grid` |
+| `ui/window/subwindows/manager/open_subwindow.py` | 57 | 2,117 | `SubWindowsOpenMixin`: `open_subwindow` |
+| `ui/window/subwindows/manager/update_subwindow.py` | 11 | 429 | `SubWindowsUpdateMixin`: `update_subwindow`, `update_subwindows` |
+| `ui/window/subwindows/manager/sub_windows_mixin.py` | 2 | 267 | `SubWindowsMixin` joins the pieces above into one class |
+| **`ui/window/tabs/dashboard/`** | | | Dashboard tab (clickable stats cards, fans, presets) |
+| `ui/window/tabs/dashboard/build_dashboard.py` | 41 | 1,894 | `DashboardBuildMixin`: `build_dashboard` |
+| `ui/window/tabs/dashboard/apply_gpu_layout.py` | 55 | 2,705 | `DashboardLayoutMixin`: `apply_gpu_layout`, `clickable_card` |
+| `ui/window/tabs/dashboard/build_meter_card.py` | 40 | 2,027 | `DashboardCardMixin`: `build_meter_card` |
+| `ui/window/tabs/dashboard/dashboard_mixin.py` | 2 | 133 | `DashboardMixin` joins the pieces above into one class |
 | `ui/window/tabs/fan_card.py` | 34 | 1,536 | Dashboard fan box: CPU fan on the left, temperatures in the middle, GPU fan on the right |
 | `ui/window/tabs/power.py` | 21 | 1,030 | Power tab (performance mode, charging, sleep timer) |
 | `ui/window/tabs/smart_switch/build.py` | 60 | 2,472 | Smart Switch tab: layout |
@@ -240,10 +286,32 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/window/tabs/display/background.py` | 42 | 1,544 | Display tab: window background |
 | `ui/window/tabs/display/brightness.py` | 21 | 569 | Display tab: brightness slider |
 | `ui/window/tabs/graphics/sensors.py` | 36 | 1,626 | Graphics tab: layout and NVIDIA sensors |
-| `ui/window/tabs/graphics/mode.py` | 130 | 7,286 | Graphics tab: GPU / MUX mode |
-| `ui/window/tabs/system.py` | 102 | 4,071 | System tab: what this computer is made of (read from the system, not typed in) |
-| `ui/window/refresh/loop.py` | 78 | 3,208 | Periodic refresh. show_data() hands the new data to the show_* mixins and sub-windows |
-| `ui/window/refresh/dashboard.py` | 40 | 2,189 | Fills the dashboard, updates rolling metric history and the title row |
+| **`ui/window/tabs/graphics/mode/`** | | | Graphics tab: GPU / MUX mode |
+| `ui/window/tabs/graphics/mode/ask_gpu.py` | 78 | 4,898 | `GpuAskMixin`: `ask_gpu` |
+| `ui/window/tabs/graphics/mode/ask_reboot.py` | 48 | 2,365 | `GpuRebootMixin`: `ask_reboot`, `refresh_gpu_mode` |
+| `ui/window/tabs/graphics/mode/gpu_mode_mixin.py` | 2 | 89 | `GpuModeMixin` joins the pieces above into one class |
+| **`ui/window/tabs/system/`** | | | System tab: what this computer is made of (read from the system, not typed in) |
+| `ui/window/tabs/system/build_system.py` | 32 | 1,452 | `SystemBuildMixin`: `build_system`, `refresh_system`, `copy_report` |
+| `ui/window/tabs/system/render_system.py` | 31 | 1,418 | `SystemRenderMixin`: `render_system` |
+| `ui/window/tabs/system/read_memory_modules.py` | 35 | 1,159 | `SystemReadMixin`: `read_memory_modules`, `read_nvidia_memory` |
+| `ui/window/tabs/system/system_mixin.py` | 2 | 163 | `SystemMixin` joins the pieces above into one class |
+| **`ui/window/refresh/loop/`** | | | Periodic refresh. show_data() hands the new data to the show_* mixins and sub-windows |
+| `ui/window/refresh/loop/spin.py` | 33 | 1,733 | `RefreshSpinMixin`: `spin`, `spin_once`, `tick` |
+| `ui/window/refresh/loop/on_dashboard.py` | 36 | 1,275 | `RefreshRunMixin`: `on_dashboard`, `check_theme`, `refresh` |
+| `ui/window/refresh/loop/stat.py` | 23 | 1,137 | `RefreshShowMixin`: `stat`, `show_data` |
+| `ui/window/refresh/loop/refresh_mixin.py` | 2 | 154 | `RefreshMixin` joins the pieces above into one class |
+| **`ui/window/refresh/dashboard/`** | | | Fills the dashboard, updates rolling metric history and the title row |
+| `ui/window/refresh/dashboard/show_stats.py` | 37 | 2,188 | `ShowStatsMixin`: `show_stats`, `show_source` |
+| `ui/window/refresh/dashboard/show_gpu_cards.py` | 46 | 2,310 | `ShowGpuCardsMixin`: `show_gpu_cards` |
+| `ui/window/refresh/dashboard/show_dashboard_mixin.py` | 2 | 110 | `ShowDashboardMixin` joins the pieces above into one class |
+| `ui/window/live/dashboard_live.py` | 52 | 2,598 | `LiveDashboardMixin`: a live graph on every card, counting numbers and warning edges |
+| `ui/window/live/live_number.py` | 56 | 2,217 | `LiveNumber`: a card's big number eases to each new reading |
+| **`ui/meters/spark/mini_spark/`** | | | `MiniSpark`: thin sliding live graph at the bottom of a Dashboard card |
+| `ui/meters/spark/mini_spark/spark_setup.py` | 46 | 1,885 | `MiniSparkSetupMixin`: `__init__`, `set_series`, `step`, `on_draw` |
+| `ui/meters/spark/mini_spark/trend.py` | 19 | 828 | `MiniSparkMathMixin`: `trend`, `bounds` |
+| `ui/meters/spark/mini_spark/spark_paint.py` | 70 | 2,954 | `MiniSparkPaintMixin`: `paint` |
+| `ui/meters/spark/mini_spark/mini_spark.py` | 4 | 346 | `MiniSpark` joins the pieces above into one class |
+| `ui/meters/spark/spark_style.py` | 59 | 2,780 | Card colours and the warm/hot limits per card (`CARD_LIMITS`) |
 | `ui/window/refresh/fans.py` | 20 | 879 | Fills the Dashboard fan box |
 | `ui/window/refresh/power.py` | 60 | 2,933 | Fills the Power tab |
 | `ui/window/refresh/hardware.py` | 55 | 2,357 | Fills the Display, Graphics and Smart Switch tabs and the switches |
@@ -262,6 +330,8 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/theme/rules/switch.py` | 25 | 1,469 | Defines `RULES_SWITCH` |
 | `ui/theme/rules/menu.py` | 9 | 288 | Defines `RULES_MENU` |
 | `ui/theme/rules/subwindow.py` | 10 | 443 | Defines `RULES_SUBWINDOW` |
+| `ui/theme/rules/bento.py` | 12 | 905 | Each Dashboard card gets its own colour and corners (`RULES_BENTO`) |
+| `ui/theme/rules/live.py` | 8 | 408 | Card edges that turn amber or red when a reading gets high (`RULES_LIVE`) |
 | `ui/theme/rules/combined.py` | 4 | 142 | Defines `RULES` |
 | `ui/theme/build.py` | 24 | 1,301 | Defaults, overridden only by well-formed colour lines from the wallbash theme |
 | **`ui/background/look/`** | | | Saved background choice |
@@ -303,7 +373,12 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/fan_wheel/drawing/paint_fan.py` | 23 | 1,058 | One picture of a fan from baked layers, plus the two things that change every frame: |
 | **`ui/fan_wheel/widget/`** | | | Animated fan |
 | `ui/fan_wheel/widget/fan_min_fps.py` | 10 | 355 | Defines `FAN_MIN_FPS`, `FAN_MAX_HEIGHT`, `fan_height` |
-| `ui/fan_wheel/widget/fan_wheel.py` | 153 | 7,741 | A fan on the Dashboard. It spins faster and changes colour as the real fan speeds up |
+| **`ui/fan_wheel/widget/fan_wheel/`** | | | A fan on the Dashboard. It spins faster and changes colour as the real fan speeds up |
+| `ui/fan_wheel/widget/fan_wheel/fan_init.py` | 38 | 2,017 | `FanWheelInitMixin`: `__init__`, `on_resize`, `apply_height` |
+| `ui/fan_wheel/widget/fan_wheel/set_rpm.py` | 40 | 1,966 | `FanWheelSpinMixin`: `set_rpm`, `step`, `turn_for` |
+| `ui/fan_wheel/widget/fan_wheel/on_draw.py` | 46 | 2,563 | `FanWheelPaintMixin`: `on_draw`, `paint` |
+| `ui/fan_wheel/widget/fan_wheel/layers_stale.py` | 27 | 1,180 | `FanWheelCacheMixin`: `layers_stale`, `rebuild_step` |
+| `ui/fan_wheel/widget/fan_wheel/fan_wheel.py` | 2 | 190 | `FanWheel` joins the pieces above into one class |
 | `ui/meters/shared/colours.py` | 24 | 1,289 | Defines `meter_hex`, `METER_NO_READING`, `METER_TEMP_STOPS` |
 | `ui/meters/shared/sizes.py` | 14 | 761 | Defines `METER_ROUND`, `METER_FPS`, `METER_BOX`, `METER_SIZE` … |
 | **`ui/meters/shared/maths/`** | | | Meter calculations |
@@ -457,7 +532,7 @@ These are generated from the part files, so edit the parts, not these.
 
 ## plugins/rgb/ (optional RGB tab)
 
-39 small files, joined into `plugins/rgb/rgb.py`. The RGB installer parts in `plugins/rgb/installer/` become `loq_rgb.sh` and are unchanged.
+48 small files, joined into `plugins/rgb/rgb.py`. The RGB installer parts in `plugins/rgb/installer/` become `loq_rgb.sh` and are unchanged.
 
 ### plugins/rgb/parts/
 
@@ -502,10 +577,23 @@ These are generated from the part files, so edit the parts, not these.
 | `tab/mode_switch/colours.py` | 58 | 2,385 | The HyDE colours of the pill, and following a new theme |
 | `tab/mode_switch/input.py` | 42 | 1,352 | Clicks, arrow keys, hover and focus |
 | `tab/mode_switch/widget.py` | 55 | 2,474 | Off / Light / Dark: one control with a pill that slides to the picked mode |
-| `tab/controls_card.py` | 68 | 3,201 | Card 1: HyDE sync mode, effect, brightness, speed |
-| `tab/zones_card.py` | 79 | 3,137 | Card 2: the four keyboard zones |
-| `tab/profiles_card.py` | 90 | 3,369 | Card 3: the four profile slots |
-| `tab/refresh.py` | 86 | 4,024 | Makes the widgets match the current settings, and follows HyDE while the tab is open |
+| **`tab/controls_card/`** | | | Card 1: HyDE sync mode, effect, brightness, speed |
+| `tab/controls_card/build_controls.py` | 45 | 2,239 | `ControlsBuildMixin`: `_build_controls` |
+| `tab/controls_card/hw_work.py` | 19 | 927 | `ControlsHardwareMixin`: `_hw_work`, `_hw_done` |
+| `tab/controls_card/controls_card_mixin.py` | 2 | 129 | `ControlsCardMixin` joins the pieces above into one class |
+| **`tab/zones_card/`** | | | Card 2: the four keyboard zones |
+| `tab/zones_card/build_zones.py` | 46 | 2,010 | `ZonesBuildMixin`: `_build_zones`, `_pick_color` |
+| `tab/zones_card/zone_click.py` | 29 | 1,105 | `ZonesActionMixin`: `_zone_click`, `_set_all`, `_hyde_sync` |
+| `tab/zones_card/zones_card_mixin.py` | 2 | 100 | `ZonesCardMixin` joins the pieces above into one class |
+| **`tab/profiles_card/`** | | | Card 3: the four profile slots |
+| `tab/profiles_card/build_profiles.py` | 39 | 1,687 | `ProfilesBuildMixin`: `_build_profiles` |
+| `tab/profiles_card/draw_bar.py` | 27 | 1,019 | `ProfilesBarMixin`: `_draw_bar` |
+| `tab/profiles_card/load_profile.py` | 20 | 666 | `ProfilesFileMixin`: `_load_profile`, `_save_profile` |
+| `tab/profiles_card/profiles_card_mixin.py` | 2 | 124 | `ProfilesCardMixin` joins the pieces above into one class |
+| **`tab/refresh/`** | | | Makes the widgets match the current settings, and follows HyDE while the tab is open |
+| `tab/refresh/follow_theme.py` | 21 | 966 | `RefreshThemeMixin`: `_follow_theme`, `_theme_poll`, `_theme_changed` |
+| `tab/refresh/refresh_ui.py` | 61 | 2,985 | `RefreshDrawMixin`: `_refresh_ui` |
+| `tab/refresh/refresh_ui_mixin.py` | 2 | 155 | `RefreshUIMixin` joins the pieces above into one class |
 | `tab/actions.py` | 44 | 1,493 | Changing settings and sending them to the keyboard |
 | `tab/rgb_tab.py` | 19 | 596 | The "LOQ RGB" tab. Each card and its actions live in a mixin next to this file |
 | `register.py` | 4 | 49 | Defines `register` |

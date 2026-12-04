@@ -972,9 +972,7 @@ class ModeSwitch(ModeSwitchAnimationMixin, ModeSwitchColoursMixin, ModeSwitchInp
         return False
 
 
-class ControlsCardMixin:
-    """Card 1: HyDE sync mode, effect, brightness, speed."""
-
+class ControlsBuildMixin:
     def _build_controls(self, page):
         ui = self.ui
         # --- Card 1: Mode & Controls (always shown) -----------------------
@@ -1019,7 +1017,7 @@ class ControlsCardMixin:
         ctrl_card.pack_start(self.mode_note, False, False, 0)
 
         ui.add(page, ctrl_card)
-
+class ControlsHardwareMixin:
     def _hw_work(self):
         hid_path, hid_pid = find_hidraw()
         if hid_path is not None and os.access(hid_path, os.R_OK | os.W_OK):
@@ -1038,11 +1036,9 @@ class ControlsCardMixin:
 
     def _hw_done(self, result, error):
         self.hw_label.set_text(result or error or "")
-
-
-class ZonesCardMixin:
-    """Card 2: the four keyboard zones."""
-
+class ControlsCardMixin(ControlsBuildMixin, ControlsHardwareMixin):
+    """Card 1: HyDE sync mode, effect, brightness, speed."""
+class ZonesBuildMixin:
     def _build_zones(self, page):
         ui = self.ui
         # --- Card 2: Keyboard Zones (hidden in Wave / Spectrum / Off / HyDE sync)
@@ -1088,7 +1084,7 @@ class ZonesCardMixin:
                      f"{max(0, min(255, round(c.blue * 255))):02X}"
         dialog.destroy()
         return picked
-
+class ZonesActionMixin:
     def _zone_click(self, idx):
         picked = self._pick_color(f"Choose colour — {ZONE_NAMES[idx]}", self.current["colors"][idx])
         if picked:
@@ -1117,11 +1113,9 @@ class ZonesCardMixin:
             self.current["effect"] = "Static"
         self._refresh_ui()
         self._apply()
-
-
-class ProfilesCardMixin:
-    """Card 3: the four profile slots."""
-
+class ZonesCardMixin(ZonesBuildMixin, ZonesActionMixin):
+    """Card 2: the four keyboard zones."""
+class ProfilesBuildMixin:
     def _build_profiles(self, page):
         ui = self.ui
         # --- Card 3: 4 Visual Profile Slots (hidden during HyDE sync) ------
@@ -1160,7 +1154,7 @@ class ProfilesCardMixin:
             prof_row.pack_start(col, True, True, 0)
         self.prof_card.pack_start(prof_row, False, False, 0)
         ui.add(page, self.prof_card)
-
+class ProfilesBarMixin:
     def _draw_bar(self, area, cr, idx):
         w, h = area.get_allocated_width(), area.get_allocated_height()
         if w <= 0 or h <= 0:
@@ -1187,7 +1181,7 @@ class ProfilesCardMixin:
             cr.rectangle(zi * seg, 0, seg + 0.5, h)
             cr.fill()
         return False
-
+class ProfilesFileMixin:
     def _load_profile(self, idx):
         self.current = _copy_profile(self.profiles[idx])
         self.active_slot = idx
@@ -1207,11 +1201,9 @@ class ProfilesCardMixin:
             self.ui.say(f"Profile {idx + 1} saved.")
         except OSError as err:
             self.ui.say(f"Save failed: {err}", True)
-
-
-class RefreshUIMixin:
-    """Makes the widgets match the current settings, and follows HyDE while the tab is open."""
-
+class ProfilesCardMixin(ProfilesBuildMixin, ProfilesBarMixin, ProfilesFileMixin):
+    """Card 3: the four profile slots."""
+class RefreshThemeMixin:
     def _follow_theme(self):
         """The switch takes on a new HyDE theme (or a mode changed elsewhere) with no reload."""
         self._seen = (file_stamp(THEME_FILE), file_stamp(RGB_JSON))
@@ -1232,7 +1224,7 @@ class RefreshUIMixin:
         if load_hyde_mode() != self.mode_switch.mode:
             self._refresh_ui()  # the mode was changed elsewhere: the rows and the note follow
         self.mode_switch.reload_colours(force=True)
-
+class RefreshDrawMixin:
     def _refresh_ui(self):
         for i, btn in enumerate(self.swatches):
             hx = self.current["colors"][i]
@@ -1293,8 +1285,8 @@ class RefreshUIMixin:
             else:
                 ctx.remove_class("active")
             self.slot_bars[i].queue_draw()
-
-
+class RefreshUIMixin(RefreshThemeMixin, RefreshDrawMixin):
+    """Makes the widgets match the current settings, and follows HyDE while the tab is open."""
 class SettingsMixin:
     """Changing settings and sending them to the keyboard."""
 

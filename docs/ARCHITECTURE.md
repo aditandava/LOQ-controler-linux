@@ -32,14 +32,21 @@ one place, and a file name tells you what is inside.
 - A section that used to be one larger file is now a **folder with the same name** (`helper/gpu/mux.py`
   became `helper/gpu/mux/`). Its pieces are listed in `manifest.txt` in the same order the old file had.
 - A piece is named after its first definition (`set_mux.py`, `draw_blades.py`, `read_memory.py`).
-- Pieces are cut only between top-level definitions, so every piece compiles on its own (`make check`
+- Functions are cut only between top-level definitions, so every piece compiles on its own (`make check`
   compiles each one, and runs `bash -n` on each shell piece).
-- Joining the pieces gives the same text as the old file, so `src/loq-center`, `src/loq-center-helper`,
-  `plugins/rgb/rgb.py`, `loq_controller_install.sh` and `loq_rgb.sh` did not change when the code was split.
-- A single function or class that is longer than 30 lines stays in one file, because a class body cannot
-  be cut across files. These are the mixin classes of the window and the RGB tab, a few drawing
-  functions, `helper/main/main.py` and the big cooling functions. Splitting them means a real refactor
-  (several smaller mixins), not just moving text.
+- A **large class is cut into several small mixin classes**, one piece each, named after their first
+  method (`FanWheelInitMixin` in `fan_init.py`, `FanWheelSpinMixin` in `set_rpm.py`, ...). The **last piece
+  of the folder** (`fan_wheel.py`) joins them under the original name, `class FanWheel(FanWheelInitMixin,
+  FanWheelSpinMixin, ...)`, so nothing else in the program changes. Class attributes (such as
+  `DashboardMixin.METER_KINDS`) live in the first piece. Methods may use each other freely: they all end
+  up on the same object.
+- Splitting the code this way was checked against the old build: every function in `src/loq-center`,
+  `src/loq-center-helper` and `plugins/rgb/rgb.py` has the same bytecode as before.
+- A single function that is longer than 30 lines stays in one file, because a function cannot be cut
+  across files: `Window.__init__`, `ask_gpu`, the GPU compute update, a few drawing functions,
+  `helper/main/main.py` and the big cooling functions. Splitting those means a real refactor.
+- `tools/build.py` refuses a manifest that lists a file twice or lists a missing file, and a file that is
+  not listed (it would not ship).
 
 **Add a module:** create the file, add one line for it in the folder's `manifest.txt` at the place where
 it must run, and run `make check`. **Split a file that grew:** make a folder with its name, move each
@@ -72,7 +79,7 @@ The built files must not change; `git diff --stat` on `src/` should show nothing
 | `ui/window/tabs/` | the tabs: `dashboard.py`, `fan_card.py`, `power.py`, `smart_switch/`, `display/`, `graphics/`, `system.py` |
 | `ui/window/subwindows/` | clickable Dashboard card sub-windows: `sparkline.py`, `core_bars.py`, `helpers.py`, `cpu_temp.py`, `cpu_load.py`, `memory.py`, `battery.py`, `power.py`, `manager.py` |
 | `ui/window/refresh/` | periodic refresh (`loop.py`) and the `show_*` methods that fill the tabs |
-| `ui/window/actions.py`, `theme_loader.py`, `events.py` | busy state and background work, CSS loading and following HyDE live, key/close |
+| `ui/window/actions.py`, `theme_loader/`, `events.py` | busy state and background work, CSS loading and following HyDE live, key/close |
 | `ui/window/size.py`, `window.py` | fitting the window to the screen; `class Window(...mixins)` and its constructor |
 
 ### Add a new tab
@@ -81,7 +88,7 @@ The built files must not change; `git diff --stat` on `src/` should show nothing
 2. Add `MyTabMixin` to the bases in `ui/window/window.py` and call `self.build_mytab()` where the
    other pages are built in `Window.__init__`.
 3. For periodic updates, add a `show_mytab(self, data)` method in `ui/window/refresh/` and call it
-   from `show_data` in `refresh/loop.py`.
+   from `show_data` in `refresh/loop/stat.py`.
 4. Put the system access in `app/features/mytab.py`; if it needs root, add an action to
    `helper/` **and** `assets/dev.loqcenter.policy`.
 5. List the new files in `app/manifest.txt` (feature file before the mixin, mixin before `window.py`).
@@ -97,7 +104,7 @@ Inside the folder: `constants.py` (sizes and times), `maths/` (`thumb_geometry` 
 display), `widget.py` (`class SlimScroll`) and its parts `animation.py`, `follow.py`, `pointer.py` and `drawing/`.
 
 ### Following HyDE live
-`ThemeMixin.watch_theme()` (`ui/window/theme_loader.py`) watches `~/.config/loq-center` with a `Gio` file monitor. When
+`ThemeMixin.watch_theme()` (`ui/window/theme_loader/on_theme_change.py`) watches `~/.config/loq-center` with a `Gio` file monitor. When
 `theme.css` or `rgb.json` changes (written in place, swapped in by rename, or written in pieces) it waits 250 ms for the
 writing to stop, reloads the CSS and calls every callback registered with `ui.on_theme_change(callback)`. The 2 s tick
 stays as a fallback and does the same when it sees a new `theme.css`. A plugin that wants to follow the theme registers
@@ -128,9 +135,9 @@ holds them still when GTK animations are off. To change the look, edit the draw 
 
 ### Dashboard sub-windows
 Each of the five Dashboard meter cards (`cpu_temp`, `cpu_use`, `memory`, `battery`, `watts`) is wrapped
-in `clickable_card()` (`ui/window/tabs/dashboard.py`) using a transparent `Gtk.EventBox` placed above child
+in `clickable_card()` (`ui/window/tabs/dashboard/apply_gpu_layout.py`) using a transparent `Gtk.EventBox` placed above child
 widgets (`set_above_child(True)`), so clicking anywhere on the card opens its `Gtk.Window` sub-window
-(`SubWindowsMixin` in `ui/window/subwindows/manager.py`). Open sub-windows inherit `.loq` and `.subwin`
+(`SubWindowsMixin`, joined in `ui/window/subwindows/manager/sub_windows_mixin.py`). Open sub-windows inherit `.loq` and `.subwin`
 styling, support a **Pin** (`set_keep_above`) toggle and `Escape` to close, and receive live updates from
 `RefreshMixin.show_data()`. `MetricHistory` (`features/sensors/details/metric_history.py`) tracks rolling
 samples for the Cairo `SparklineWidget` and session Min/Avg/Max, while `detail_snapshot()` only reads
@@ -161,7 +168,7 @@ function), add a `case` in `main()`, and a polkit action in `assets/dev.loqcente
 `register(ui)`. Inside: `base/` (imports, constants, CSS), `device/` (discovery, packet, transport),
 `tab/` (one mixin per card, plus refresh, actions and the mode selector), `state/`, `colors/`, `hyde_sync/`.
 `installer/` is the template for `loq_rgb.sh`, where `@@RULES@@` and `@@PLUGIN@@` are filled in.
-Add a keyboard PID in `70-ite-kbd.rules` *and* in `parts/base/constants.py` (`ITE_PIDS`, in `base/constants/`).
+Add a keyboard PID in `70-ite-kbd.rules` *and* in `parts/base/constants/sys.py` (`ITE_PIDS`).
 The rule file's number must stay below 73, because systemd's `73-seat-late.rules` is what turns the
 `uaccess` tag into access for the logged-in user. The installer removes the old `99-` file.
 
