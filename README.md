@@ -13,7 +13,7 @@ Manage performance, battery, display, GPU mode and the optional 4-zone RGB keybo
 | **Power** | Choose a performance mode and charging mode, set the sleep timer, choose what the lid and power button do, check battery health |
 | **Smart Switch** | Apply separate settings on charger and on battery: performance, refresh rate, sleep time, brightness |
 | **Display** | Set refresh rate, brightness and keyboard light, turn Caps Lock, Num Lock and Fn lock on or off, toggle the camera, change the app background |
-| **Graphics** | Read NVIDIA sensors, overclock the NVIDIA GPU (clock and memory offsets), and switch between Integrated, Hybrid and dGPU only |
+| **Graphics** | Read NVIDIA sensors, set NVIDIA GPU clock and memory offsets, and switch between Integrated, Hybrid and dGPU only |
 | **LOQ RGB** (optional) | Control keyboard zones, effects and profiles, or follow your HyDE colours |
 
 The options you see depend on what your laptop and installed tools support.
@@ -22,7 +22,7 @@ The options you see depend on what your laptop and installed tools support.
 
 - **Performance:** Quiet, Balanced, Performance, Max power, Cooling, Ultra saver
 - **Charging:** Battery care, Full charge, Rapid charge
-- **NVIDIA offset to overclock:** GPU clock offset up to +200 MHz and memory offset up to +400 MHz, kept inside what the driver allows. Needs the NVIDIA driver 555 or newer. Resets at reboot; there is no CPU overclock (Linux cannot set it safely, and the Windows toolkit does not offer one either)
+- **NVIDIA offset:** GPU clock offset up to +200 MHz and memory offset up to +400 MHz, kept inside what the driver allows. Needs the NVIDIA driver 555 or newer. Resets at reboot; there is no CPU overclock (Linux cannot set it safely, and the Windows toolkit does not offer one either)
 - **Sleep timer:** 5, 10 or 30 minutes, or Never (uses `hypridle`)
 - **Lid and power button:** Sleep, Power off, Hibernate (when your system can) or Do nothing, for closing the lid (set separately on battery and on the charger) and for pressing the power button (uses `systemd-logind`)
 
