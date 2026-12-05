@@ -26,9 +26,17 @@ class ShowHardwareMixin:
             self.keyboard_row.update(
                 [(n, "Off" if n == 0 else str(n)) for n in range(keys["max"] + 1)], keys["value"])
 
+    def show_locks(self, data):
+        locks = data.get("locks") or {}
+        self.visible(self.lock_card, bool(locks) or "fn_lock" in data["toggles"])
+        for name, (box, row) in self.lock_rows.items():
+            self.visible(box, name in locks)
+            if name in locks:
+                row.update([("1", "On"), ("0", "Off")], locks[name])
+
     def show_toggles(self, data):
         toggles = data["toggles"]
-        self.visible(self.toggle_card, bool(toggles))
+        self.visible(self.toggle_card, bool(set(toggles) - {"fn_lock"}))
         for name, (box, row) in self.toggle_rows.items():
             self.visible(box, name in toggles)
             if name in toggles:

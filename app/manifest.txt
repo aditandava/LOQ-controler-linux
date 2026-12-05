@@ -6,6 +6,8 @@ core/paths/data_dir.py
 core/labels/charge_labels.py
 core/labels/toggle_labels.py
 core/labels/lid_labels.py
+core/labels/lock_labels.py
+core/labels/oc_labels.py
 core/idle_defaults/idle_presets.py
 core/idle_defaults/default_hypridle_template.py
 core/files.py
@@ -25,6 +27,10 @@ features/idle/hypridle/stop_hypridle.py
 features/idle/timer/classify_listener.py
 features/idle/timer/idle_info.py
 features/idle/timer/set_idle.py
+features/overclock/overclock.py
+features/overclock/oc_options.py
+features/locks/key_lock_info.py
+features/locks/set_key_lock.py
 features/lid/has_lid.py
 features/lid/lid_slow_facts.py
 features/lid/lid_note.py
@@ -217,6 +223,7 @@ ui/window/tabs/display/background.py
 ui/window/tabs/display/brightness.py
 ui/window/tabs/graphics/sensors.py
 ui/window/tabs/graphics/mode.py
+ui/window/tabs/graphics/overclock.py
 ui/window/tabs/system.py
 ui/window/refresh/loop.py
 ui/window/refresh/dashboard.py

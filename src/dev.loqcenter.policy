@@ -57,4 +57,37 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/loq-center-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">lid</annotate>
   </action>
+  <action id="dev.loqcenter.lock">
+    <description>Turn Caps Lock or Num Lock on or off</description>
+    <message>Authentication is required to change Caps Lock or Num Lock</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/loq-center-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">lock</annotate>
+  </action>
+  <action id="dev.loqcenter.oc">
+    <description>Change the NVIDIA GPU clock offsets (overclock)</description>
+    <message>Authentication is required to change the GPU clock offsets</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/loq-center-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">oc</annotate>
+  </action>
+  <action id="dev.loqcenter.oc-read">
+    <description>Read the NVIDIA GPU clock offsets</description>
+    <message>Authentication is required to read the GPU clock offsets</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/loq-center-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">oc-read</annotate>
+  </action>
 </policyconfig>

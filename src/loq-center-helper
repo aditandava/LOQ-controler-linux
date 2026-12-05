@@ -16,12 +16,14 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """Root helper for LOQ Center, run through pkexec. Only whitelisted actions exist."""
 import contextlib
+import ctypes
 import fcntl
 import json
 import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -136,6 +138,26 @@ LOGIND = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.
 
 LOGIND_DIRS = ("/etc/systemd/logind.conf.d", "/run/systemd/logind.conf.d", "/usr/local/lib/systemd/logind.conf.d",
                "/usr/lib/systemd/logind.conf.d")
+KEY_LOCKS = {"caps": ("capslock", 58), "num": ("numlock", 69)}  # name -> (keyboard LED name, Linux key code)
+
+
+LED_DIR = Path("/sys/class/leds")
+
+
+EV_SYN, EV_KEY = 0, 1  # event types of linux/input-event-codes.h
+OC_LIMITS = {"gpc": (-250, 250), "mem": (-500, 500)}  # MHz. Hard limits, whatever the driver would allow
+
+
+OC_PARTS = {"gpc": "Gpc", "mem": "Mem"}  # axis -> the name used in NVML function names
+
+
+NVML_ERRORS = {
+    2: "the driver refused the value",
+    3: "this GPU or driver does not support clock offsets (it needs NVIDIA driver 555 or newer)",
+    4: "no permission",
+    9: "the NVIDIA driver is not loaded",
+    15: "the GPU is not available (is it switched off?)",
+}
 class Fail(Exception):
     pass
 
@@ -560,6 +582,177 @@ def set_lid(source, action):
         raise Fail("systemd-logind did not take the new lid action."
                    + (f" Another file also sets it: {', '.join(others)}" if others else " Reboot and try again."))
     print(f"{LID_WORDS[source]}: {action}")
+def lock_state(name):
+    """True or False from the keyboard LEDs (on when any keyboard shows it on). None when no keyboard has the LED."""
+    shown = []
+    for path in LED_DIR.glob(f"*::{KEY_LOCKS[name][0]}"):
+        text = (safe_read(path / "brightness") or "").strip()
+        if text.isdigit():
+            shown.append(int(text) > 0)
+    return any(shown) if shown else None
+def lock_devices(name):
+    """The /dev/input/event* nodes of the keyboards that have this lock's LED. Built-in keyboard first, USB ones after."""
+    found = []
+    for led in LED_DIR.glob(f"*::{KEY_LOCKS[name][0]}"):
+        real = led.resolve()  # .../input/inputN/inputN::capslock; the event node is next to it
+        for event in real.parent.glob("event*"):
+            found.append((".usb" in str(real) or "/usb" in str(real), event.name))
+    return [Path("/dev/input") / node for _usb, node in sorted(found)]
+def inject_key(node, code):
+    """Presses and releases one key by writing into a keyboard's own event device. The desktop sees it as typed
+    on that keyboard, with that keyboard's lock state and LEDs. True when the kernel took the events."""
+    try:
+        fd = os.open(node, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        for value in (1, 0):
+            os.write(fd, struct.pack("llHHi", 0, 0, EV_KEY, code, value))
+            os.write(fd, struct.pack("llHHi", 0, 0, EV_SYN, 0, 0))
+            time.sleep(0.05)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+def wait_for_lock(name, want, seconds=1.5):
+    """True once the keyboard LEDs show `want`."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if lock_state(name) == want:
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+
+
+def set_lock(name, value):
+    """Turns Caps Lock or Num Lock on ("1") or off ("0"). It presses the key once on a real keyboard, only when
+    needed, and waits for the keyboard LED to confirm. A second keyboard is tried only when the first did not react."""
+    if name not in KEY_LOCKS or value not in ("0", "1"):
+        raise Fail("Unknown lock or value.")
+    want = value == "1"
+    now = lock_state(name)
+    if now is None:
+        raise Fail("No keyboard light shows this lock, so its state cannot be checked.")
+    if now == want:
+        return
+    devices = lock_devices(name)
+    if not devices:
+        raise Fail("Could not find the keyboard's input device.")
+    for node in devices:
+        if inject_key(node, KEY_LOCKS[name][1]) and wait_for_lock(name, want):
+            print(f"{name} lock: {'on' if want else 'off'}")
+            return
+    raise Fail("The key press reached the keyboard but the lock did not change.")
+class Nvml:
+    """NVIDIA's NVML library through ctypes, so no extra Python package is needed.
+    Use: with Nvml() as gpu: gpu.offset("gpc")  (first NVIDIA GPU)."""
+
+    def __enter__(self):
+        try:
+            self.lib = ctypes.CDLL("libnvidia-ml.so.1")
+        except OSError:
+            raise Fail("The NVIDIA driver library (libnvidia-ml.so.1) was not found. Is the NVIDIA driver installed?")
+        self.call("nvmlInit_v2")
+        self.handle = ctypes.c_void_p()
+        try:
+            self.call("nvmlDeviceGetHandleByIndex_v2", 0, ctypes.byref(self.handle))
+        except Fail:
+            self.lib.nvmlShutdown()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.lib.nvmlShutdown()
+
+    def call(self, name, *args):
+        function = getattr(self.lib, name, None)
+        if function is None:
+            raise Fail("This NVIDIA driver is too old for clock offsets (it needs version 555 or newer).")
+        code = function(*args)
+        if code != 0:
+            raise Fail(f"NVIDIA driver call {name} failed: {NVML_ERRORS.get(code, f'error {code}')}")
+
+    def offset(self, axis):
+        value = ctypes.c_int()
+        self.call(f"nvmlDeviceGet{OC_PARTS[axis]}ClkVfOffset", self.handle, ctypes.byref(value))
+        return value.value
+
+    def offset_range(self, axis):
+        low, high = ctypes.c_int(), ctypes.c_int()
+        self.call(f"nvmlDeviceGet{OC_PARTS[axis]}ClkMinMaxVfOffset", self.handle, ctypes.byref(low), ctypes.byref(high))
+        return low.value, high.value
+
+    def set_offset(self, axis, value):
+        self.call(f"nvmlDeviceSet{OC_PARTS[axis]}ClkVfOffset", self.handle, ctypes.c_int(value))
+
+    def persistence(self):
+        state = ctypes.c_uint()
+        self.call("nvmlDeviceGetPersistenceMode", self.handle, ctypes.byref(state))
+        return state.value == 1
+
+    def set_persistence(self, on):
+        self.call("nvmlDeviceSetPersistenceMode", self.handle, ctypes.c_uint(1 if on else 0))
+def read_overclock():
+    """Prints the clock offsets, the range the driver allows and the persistence mode as JSON.
+    This wakes the GPU, so it only runs when the user asks."""
+    with Nvml() as gpu:
+        info = {}
+        for axis in OC_LIMITS:
+            low, high = gpu.offset_range(axis)
+            info[axis] = {"offset": gpu.offset(axis), "min": low, "max": high}
+        try:
+            info["persistence"] = gpu.persistence()
+        except Fail:
+            info["persistence"] = None
+    print(json.dumps(info))
+def oc_value(text, axis):
+    try:
+        value = int(text)
+    except ValueError:
+        raise Fail("Offsets must be whole numbers (MHz).")
+    low, high = OC_LIMITS[axis]
+    if not low <= value <= high:
+        raise Fail(f"The {axis} offset must be between {low} and {high} MHz.")
+    return value
+
+
+def set_overclock(gpc, mem):
+    """Sets the GPU and memory clock offsets (MHz). Everything is checked first, read back afterwards, and
+    undone when it does not hold. An overclocked GPU is kept awake (persistence mode), because the driver
+    forgets the offsets when the GPU powers down. Stock (0, 0) puts persistence mode back to off."""
+    wanted = {"gpc": oc_value(gpc, "gpc"), "mem": oc_value(mem, "mem")}
+    stock = not any(wanted.values())
+    with Nvml() as gpu:
+        before = {axis: gpu.offset(axis) for axis in wanted}
+        for axis, value in wanted.items():
+            low, high = gpu.offset_range(axis)
+            if not low <= value <= high:
+                raise Fail(f"This GPU allows the {axis} offset only between {low} and {high} MHz.")
+        try:
+            if not stock:
+                with contextlib.suppress(Fail):  # without it the offsets may be dropped; the check below tells
+                    gpu.set_persistence(True)
+            for axis, value in wanted.items():
+                gpu.set_offset(axis, value)
+            if any(gpu.offset(axis) != value for axis, value in wanted.items()):
+                raise Fail("The driver did not keep the offsets.")
+        except Fail:
+            for axis, value in before.items():
+                with contextlib.suppress(Fail):
+                    gpu.set_offset(axis, value)
+            raise
+        if stock:
+            with contextlib.suppress(Fail):
+                gpu.set_persistence(False)
+    time.sleep(0.3)
+    with Nvml() as gpu:  # a new session: did the offsets survive the driver being released?
+        held = all(gpu.offset(axis) == value for axis, value in wanted.items())
+        if not held:
+            raise Fail("The offsets were applied but the driver dropped them when it was released. "
+                       "Run: sudo nvidia-smi -pm 1  and try again.")
+    print(f"GPU clock offset {wanted['gpc']:+d} MHz, memory {wanted['mem']:+d} MHz")
 def _collect_cooling_state():
     state = {"files": {}, "policies": {}, "rapl": {}, "wmi_other": {}}
 
@@ -1330,6 +1523,14 @@ def main(argv):
             case ["lid", source, action]:
                 with exclusive():
                     set_lid(source, action)
+            case ["lock", name, value]:
+                with exclusive():
+                    set_lock(name, value)
+            case ["oc-read"]:
+                read_overclock()
+            case ["oc", gpc, mem]:
+                with exclusive():
+                    set_overclock(gpc, mem)
             case ["read", "memory"]:
                 read_memory()
             case ["watch", "fans"]:
@@ -1351,7 +1552,7 @@ def main(argv):
                 with exclusive():
                     switch_gpu(mode)
             case _:
-                print("Usage: set charge|profile|toggle ... | lid battery|ac|button <action> | read memory | power profile cooling|max-power | "
+                print("Usage: set charge|profile|toggle ... | lid battery|ac|button <action> | lock caps|num 0|1 | oc <gpu MHz> <memory MHz> | oc-read | read memory | power profile cooling|max-power | "
                       "gpu integrated|hybrid|nvidia | gpu mux dgpu|hybrid", file=sys.stderr)
                 return 2
     except Fail as err:

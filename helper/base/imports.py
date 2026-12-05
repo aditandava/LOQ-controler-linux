@@ -16,12 +16,14 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """Root helper for LOQ Center, run through pkexec. Only whitelisted actions exist."""
 import contextlib
+import ctypes
 import fcntl
 import json
 import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time

@@ -6,6 +6,8 @@ base/constants/mux_pending.py
 base/constants/igpu_trying.py
 base/constants/ppd_names.py
 base/constants/lid.py
+base/constants/keys.py
+base/constants/oc.py
 base/core/fail.py
 base/core/safe_read.py
 hardware/profile_nodes/ideapad.py
@@ -30,6 +32,13 @@ lid/restore_lid_file.py
 lid/reload_logind.py
 lid/lid_overrides.py
 lid/set_lid.py
+keys/lock_state.py
+keys/lock_devices.py
+keys/inject_key.py
+keys/set_lock.py
+oc/nvml.py
+oc/read_overclock.py
+oc/set_overclock.py
 cooling/collect.py
 cooling/state.py
 cooling/restore.py

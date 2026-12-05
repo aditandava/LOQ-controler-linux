@@ -16,6 +16,15 @@ class DisplayMixin:
         self.keyboard_card = self.card(page, "Keyboard light")
         self.keyboard_row = Choice(self, lambda v: self.act(lambda: set_keyboard(v)))
         self.add(self.keyboard_card, self.keyboard_row.box)
+        self.lock_card = self.card(page, "Keyboard locks")
+        self.lock_rows = {}
+        for name, title in KEY_LOCK_LABELS.items():
+            box = self.vbox(4)
+            self.add(box, self.label(title))
+            row = Choice(self, lambda v, n=name: self.act(lambda: set_key_lock(n, v)))
+            self.add(box, row.box)
+            self.add(self.lock_card, box)
+            self.lock_rows[name] = (box, row)
         self.toggle_card = self.card(page, "Device switches")
         self.toggle_rows = {}
         for name, title in TOGGLE_LABELS.items():
@@ -23,7 +32,7 @@ class DisplayMixin:
             self.add(box, self.label(title))
             row = Choice(self, lambda v, n=name: self.act(lambda: set_toggle(n, v)))
             self.add(box, row.box)
-            self.add(self.toggle_card, box)
+            self.add(self.lock_card if name == "fn_lock" else self.toggle_card, box)  # Fn lock sits with the locks
             self.toggle_rows[name] = (box, row)
         card = self.card(page, "App background")
         self.look_row = Choice(self, self.pick_background)

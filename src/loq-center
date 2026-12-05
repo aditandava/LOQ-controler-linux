@@ -143,6 +143,12 @@ LID_PROPS = ("HandleLidSwitch", "HandleLidSwitchExternalPower", "HandleLidSwitch
 LOGIND_BUS = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
 
 LID_SLOW_SECONDS = 30  # how long "can hibernate" and the Hyprland lid rules are remembered
+KEY_LOCK_LABELS = {"caps": "Caps Lock", "num": "Num Lock"}
+
+KEY_LOCK_LEDS = {"caps": "capslock", "num": "numlock"}  # name of the keyboard LED in /sys/class/leds
+OC_TITLES = {"gpc": "GPU clock offset", "mem": "Memory clock offset"}
+
+OC_STEPS = {"gpc": (0, 50, 100, 150, 200), "mem": (0, 100, 200, 300, 400)}  # MHz, the buttons offered
 # Sleep presets in minutes: (label, dim_sec, lock_sec, dpms_sec, suspend_sec)
 IDLE_PRESETS = {
     5:  ("5 min",  120,  180,  240,  300),
@@ -543,6 +549,53 @@ def set_idle(minutes):
     return f"Sleep timer set to {minutes} min (dim {dim_s // 60}m, lock {lock_s // 60}m, sleep {minutes}m)"
 
 
+def read_overclock():
+    """The clock offsets and the range the driver allows. Wakes the GPU, so only on request."""
+    out = helper("oc-read")
+    try:
+        info = json.loads(out)
+        for axis in OC_TITLES:
+            info[axis] = {key: int(info[axis][key]) for key in ("offset", "min", "max")}
+    except (ValueError, KeyError, TypeError):
+        raise ActionError("Could not read the GPU clock offsets.")
+    return info
+
+
+def set_overclock(gpc, mem):
+    helper("oc", str(gpc), str(mem))
+    if gpc == 0 and mem == 0:
+        return "GPU clocks back to stock"
+    return f"GPU clock offset {gpc:+d} MHz, memory {mem:+d} MHz"
+def oc_options(axis, info, picked):
+    """The buttons for one offset: the steps the driver allows, plus the current value when it is not a step."""
+    low, high = info[axis]["min"], info[axis]["max"]
+    values = [v for v in OC_STEPS[axis] if low <= v <= high]
+    for extra in (info[axis]["offset"], picked):
+        if extra not in values:
+            values.append(extra)
+    return [(v, "Stock" if v == 0 else f"{v:+d}") for v in sorted(values)]
+
+
+def oc_summary(info):
+    """One line saying what is set now and what the driver allows."""
+    now = f"GPU {info['gpc']['offset']:+d} MHz, memory {info['mem']['offset']:+d} MHz."
+    allowed = (f"Driver allows {info['gpc']['min']:+d} to {info['gpc']['max']:+d} (GPU), "
+               f"{info['mem']['min']:+d} to {info['mem']['max']:+d} (memory).")
+    keep = {True: "GPU kept awake.", False: "GPU may sleep, which drops the offsets.", None: ""}[info.get("persistence")]
+    return " ".join(part for part in (now, allowed, keep) if part)
+def key_lock_info():
+    """{"caps": "1"|"0", "num": ...} from the keyboard LEDs. A lock without an LED is left out.
+    A lock is on when any keyboard shows it on."""
+    found = {}
+    for name, led in KEY_LOCK_LEDS.items():
+        values = [read_int(p / "brightness") for p in (SYS / "class/leds").glob(f"*::{led}")]
+        values = [v for v in values if v is not None]
+        if values:
+            found[name] = "1" if any(values) else "0"
+    return found
+def set_key_lock(name, value):
+    helper("lock", name, value)
+    return f"{KEY_LOCK_LABELS[name]}: {'on' if value == '1' else 'off'}"
 def has_lid():
     """True on a laptop: the kernel lists a lid switch (ACPI button or input device)."""
     if Path("/proc/acpi/button/lid").is_dir():
@@ -1491,7 +1544,7 @@ def snapshot(meter, watcher=None, gpu=None, detail_keys=None, detail_state=None,
         "cpu_temp": cpu_temperature(), "cpu_use": meter.percent(), "memory": memory_info(),
         "gpu_temp": gpu.reading() if gpu else ("none", None),
         "fans": fan_speeds() or (watcher.speeds() if watcher else []), "battery": battery_info(), "ac": on_ac(), "charge": charge_info(),
-        "profile": profile_info(), "idle": idle_info(), "lid": lid_info(),
+        "profile": profile_info(), "idle": idle_info(), "lid": lid_info(), "locks": key_lock_info(),
         "toggles": toggle_info(), "backlight": backlight_info(), "keyboard": keyboard_info(),
         "display": display_info(), "nvidia": nvidia_state(),
     }
@@ -6970,6 +7023,15 @@ class DisplayMixin:
         self.keyboard_card = self.card(page, "Keyboard light")
         self.keyboard_row = Choice(self, lambda v: self.act(lambda: set_keyboard(v)))
         self.add(self.keyboard_card, self.keyboard_row.box)
+        self.lock_card = self.card(page, "Keyboard locks")
+        self.lock_rows = {}
+        for name, title in KEY_LOCK_LABELS.items():
+            box = self.vbox(4)
+            self.add(box, self.label(title))
+            row = Choice(self, lambda v, n=name: self.act(lambda: set_key_lock(n, v)))
+            self.add(box, row.box)
+            self.add(self.lock_card, box)
+            self.lock_rows[name] = (box, row)
         self.toggle_card = self.card(page, "Device switches")
         self.toggle_rows = {}
         for name, title in TOGGLE_LABELS.items():
@@ -6977,7 +7039,7 @@ class DisplayMixin:
             self.add(box, self.label(title))
             row = Choice(self, lambda v, n=name: self.act(lambda: set_toggle(n, v)))
             self.add(box, row.box)
-            self.add(self.toggle_card, box)
+            self.add(self.lock_card if name == "fn_lock" else self.toggle_card, box)  # Fn lock sits with the locks
             self.toggle_rows[name] = (box, row)
         card = self.card(page, "App background")
         self.look_row = Choice(self, self.pick_background)
@@ -7058,6 +7120,7 @@ class GraphicsMixin:
         self.gpu_values = self.add(card, self.label("Live values are read only on request, "
                                                     "so the GPU can sleep.", "muted"))
         self.add(card, self.button("Read GPU sensors", self.read_gpu))
+        self.build_overclock(page)
         card = self.card(page, "GPU mode (needs reboot)")
         self.mode_label = self.add(card, self.label("Checking…"))
         self.mode_row = Choice(self, self.ask_gpu)
@@ -7214,6 +7277,79 @@ class GpuModeMixin:
         self.background(graphics_state, done)
 
 
+OC_WARNING = ("This runs the NVIDIA GPU faster than the factory setting. Too high can freeze the screen or crash "
+              "the GPU: hold the power button to restart, and the offsets are gone. They also reset at every "
+              "reboot. While overclocked the GPU stays awake, so the battery drains faster. The laptop's power "
+              "and temperature limits still apply.")
+
+
+class OverclockMixin:
+    """Graphics tab: NVIDIA clock offsets. Read on request, applied after a warning."""
+
+    def build_overclock(self, page):
+        card = self.card(page, "NVIDIA overclock")
+        self.oc_info, self.oc_pick = None, {}
+        self.oc_label = self.add(card, self.label("Offsets are read only on request, so the GPU can sleep.", "muted"))
+        self.add(card, self.button("Read GPU clocks", self.read_oc))
+        self.oc_box = self.vbox(8)
+        self.oc_rows = {}
+        for axis, title in OC_TITLES.items():
+            self.add(self.oc_box, self.label(title))
+            self.oc_rows[axis] = Choice(self, lambda v, a=axis: self.pick_oc(a, v))
+            self.add(self.oc_box, self.oc_rows[axis].box)
+        self.add(self.oc_box, self.button("Apply", self.apply_oc))
+        self.add(self.oc_box, self.button("Back to stock", self.reset_oc))
+        self.add(self.oc_box, self.label("MHz added to the factory clock curve. Resets at reboot.", "muted"))
+        self.add(card, self.oc_box)
+        self.visible(self.oc_box, False)
+
+    def oc_view(self):
+        info = self.oc_info
+        self.oc_label.set_text(oc_summary(info))
+        for axis, row in self.oc_rows.items():
+            row.update(oc_options(axis, info, self.oc_pick[axis]), self.oc_pick[axis])
+        self.visible(self.oc_box, True)
+
+    def read_oc(self):
+        def done(info, error):
+            self.set_busy(False)
+            if error:
+                self.oc_label.set_text(error)
+                self.say(error, True)
+                return
+            self.oc_info = info
+            self.oc_pick = {axis: info[axis]["offset"] for axis in OC_TITLES}
+            self.oc_view()
+
+        if self.busy:
+            return
+        if nvidia_state() == "off":
+            self.oc_label.set_text("The NVIDIA GPU is switched off.")
+            return
+        self.set_busy(True)
+        self.background(read_overclock, done)
+
+    def pick_oc(self, axis, value):
+        if self.oc_info:
+            self.oc_pick[axis] = value
+            self.oc_view()
+
+    def apply_oc(self):
+        if self.busy or not self.oc_info:
+            return
+        gpc, mem = self.oc_pick["gpc"], self.oc_pick["mem"]
+        if (gpc, mem) == (self.oc_info["gpc"]["offset"], self.oc_info["mem"]["offset"]):
+            self.say("Those offsets are already set")
+            return
+        if (gpc > 0 or mem > 0) and not self.confirm(f"Overclock the GPU by {gpc:+d} / {mem:+d} MHz?", OC_WARNING):
+            return
+        self.act(lambda: set_overclock(gpc, mem), "Applying GPU clock offsets…", lambda _error: self.read_oc())
+
+    def reset_oc(self):
+        if self.busy or not self.oc_info:
+            return
+        self.oc_pick = {"gpc": 0, "mem": 0}
+        self.act(lambda: set_overclock(0, 0), "Putting GPU clocks back to stock…", lambda _error: self.read_oc())
 class SystemMixin:
     """System tab: what this computer is made of (read from the system, not typed in)."""
 
@@ -7321,7 +7457,7 @@ class RefreshMixin:
 
     # ---- refresh
     PANELS = ("show_stats", "show_live", "show_fans", "show_source", "show_profile", "show_charge", "show_idle",
-              "show_lid", "show_health", "show_screen", "show_light", "show_keyboard", "show_toggles",
+              "show_lid", "show_health", "show_screen", "show_light", "show_keyboard", "show_locks", "show_toggles",
               "show_gpu", "show_auto")
 
     def spin(self):
@@ -7615,9 +7751,17 @@ class ShowHardwareMixin:
             self.keyboard_row.update(
                 [(n, "Off" if n == 0 else str(n)) for n in range(keys["max"] + 1)], keys["value"])
 
+    def show_locks(self, data):
+        locks = data.get("locks") or {}
+        self.visible(self.lock_card, bool(locks) or "fn_lock" in data["toggles"])
+        for name, (box, row) in self.lock_rows.items():
+            self.visible(box, name in locks)
+            if name in locks:
+                row.update([("1", "On"), ("0", "Off")], locks[name])
+
     def show_toggles(self, data):
         toggles = data["toggles"]
-        self.visible(self.toggle_card, bool(toggles))
+        self.visible(self.toggle_card, bool(set(toggles) - {"fn_lock"}))
         for name, (box, row) in self.toggle_rows.items():
             self.visible(box, name in toggles)
             if name in toggles:
@@ -7679,7 +7823,7 @@ class Window(
         WindowFitMixin, DashboardMixin, LiveDashboardMixin, FanCardMixin, SubWindowsMixin, PowerMixin,
         SmartSwitchMixin, SmartSwitchViewMixin, SmartSwitchEventsMixin,
         DisplayMixin, BackgroundPickerMixin, BrightnessMixin,
-        GraphicsMixin, GpuModeMixin, SystemMixin,
+        GraphicsMixin, OverclockMixin, GpuModeMixin, SystemMixin,
         RefreshMixin, ShowDashboardMixin, ShowFansMixin, ShowPowerMixin, ShowHardwareMixin):
     """The LOQ Center window. Its behaviour lives in the mixins under ui/window/."""
 

@@ -20,6 +20,14 @@ def main(argv):
             case ["lid", source, action]:
                 with exclusive():
                     set_lid(source, action)
+            case ["lock", name, value]:
+                with exclusive():
+                    set_lock(name, value)
+            case ["oc-read"]:
+                read_overclock()
+            case ["oc", gpc, mem]:
+                with exclusive():
+                    set_overclock(gpc, mem)
             case ["read", "memory"]:
                 read_memory()
             case ["watch", "fans"]:
@@ -41,7 +49,7 @@ def main(argv):
                 with exclusive():
                     switch_gpu(mode)
             case _:
-                print("Usage: set charge|profile|toggle ... | lid battery|ac|button <action> | read memory | power profile cooling|max-power | "
+                print("Usage: set charge|profile|toggle ... | lid battery|ac|button <action> | lock caps|num 0|1 | oc <gpu MHz> <memory MHz> | oc-read | read memory | power profile cooling|max-power | "
                       "gpu integrated|hybrid|nvidia | gpu mux dgpu|hybrid", file=sys.stderr)
                 return 2
     except Fail as err:

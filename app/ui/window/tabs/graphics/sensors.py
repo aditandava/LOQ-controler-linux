@@ -8,6 +8,7 @@ class GraphicsMixin:
         self.gpu_values = self.add(card, self.label("Live values are read only on request, "
                                                     "so the GPU can sleep.", "muted"))
         self.add(card, self.button("Read GPU sensors", self.read_gpu))
+        self.build_overclock(page)
         card = self.card(page, "GPU mode (needs reboot)")
         self.mode_label = self.add(card, self.label("Checking…"))
         self.mode_row = Choice(self, self.ask_gpu)

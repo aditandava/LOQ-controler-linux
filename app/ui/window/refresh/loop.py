@@ -3,7 +3,7 @@ class RefreshMixin:
 
     # ---- refresh
     PANELS = ("show_stats", "show_live", "show_fans", "show_source", "show_profile", "show_charge", "show_idle",
-              "show_lid", "show_health", "show_screen", "show_light", "show_keyboard", "show_toggles",
+              "show_lid", "show_health", "show_screen", "show_light", "show_keyboard", "show_locks", "show_toggles",
               "show_gpu", "show_auto")
 
     def spin(self):

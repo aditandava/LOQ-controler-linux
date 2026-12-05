@@ -12,7 +12,7 @@ The app runs as your user, and protected system changes go through one small roo
 
 1. A tab calls a feature function in the app.
 2. For a protected change, the app runs `pkexec loq-center-helper` with an action name.
-3. polkit lets your active session change power and device settings without a password. GPU changes always ask for one, and so does changing the lid or power-button action (the password is remembered for a few minutes).
+3. polkit lets your active session change power and device settings without a password. GPU changes always ask for one, and so does changing the lid or power-button action (the password is remembered for a few minutes). Caps Lock and Num Lock need no password.
 4. The helper makes the change and reports the result or the reason it refused.
 5. The window refreshes its readings every few seconds.
 
@@ -40,18 +40,18 @@ Every part file is kept small: one job per file, about 30 lines at most. A part 
 
 ## Sizes
 
-All 297 unit tests run without failures, though firmware-specific hardware paths remain unverified on real hardware. The `app/` folder now holds 224 Python part files (plus `manifest.txt`), `helper/` holds 59, `installer/` holds 23, and the RGB plugin holds 39.
+All 332 unit tests run without failures, though firmware-specific hardware paths remain unverified on real hardware. The `app/` folder now holds 231 Python part files (plus `manifest.txt`), `helper/` holds 68, `installer/` holds 23, and the RGB plugin holds 39.
 
 | Folder | Files | Bytes | Lines | Holds |
 | --- | --- | --- | --- | --- |
-| `src/` | 4 | 468,098 | 9,233 | Built files the installer installs |
-| `app/` | 225 | 334,053 | 7,930 | The window and its logic (small parts) |
-| `tests/` | 46 | 179,140 | 4,073 | Automated tests |
-| (top level) | 6 | 117,497 | 2,765 | README, licence, installers, Makefile |
+| `src/` | 4 | 485,157 | 9,611 | Built files the installer installs |
+| `app/` | 232 | 341,062 | 8,081 | The window and its logic (small parts) |
+| `tests/` | 48 | 200,471 | 4,498 | Automated tests |
+| (top level) | 6 | 117,879 | 2,766 | README, licence, installers, Makefile |
 | `plugins/` | 49 | 100,355 | 2,694 | RGB keyboard plugin |
-| `assets/` | 8 | 84,770 | 234 | Wallpapers, permissions, theme template |
-| `docs/` | 2 | 67,129 | 821 | Architecture notes and this file guide |
-| `helper/` | 60 | 54,691 | 1,428 | Root helper (small parts) |
+| `assets/` | 8 | 86,392 | 267 | Wallpapers, permissions, theme template |
+| `docs/` | 2 | 74,701 | 900 | Architecture notes and this file guide |
+| `helper/` | 69 | 63,508 | 1,638 | Root helper (small parts) |
 | `installer/` | 24 | 20,279 | 506 | Installer parts (small parts) |
 | `tools/` | 7 | 6,004 | 155 | Build and check scripts |
 | `icon/` | 1 | 1,790 | 40 | App icon |
@@ -62,9 +62,9 @@ These are generated from the part files, so edit the parts, not these.
 
 | File | Bytes | Lines | Built from |
 | --- | --- | --- | --- |
-| `src/loq-center` | 411,326 | 7789 | `app/` plus the wallpapers |
-| `src/loq-center-helper` | 53,042 | 1367 | `helper/` |
-| `src/dev.loqcenter.policy` | 2,896 | 60 | Copy of the file in `assets/` |
+| `src/loq-center` | 418,118 | 7933 | `app/` plus the wallpapers |
+| `src/loq-center-helper` | 61,687 | 1568 | `helper/` |
+| `src/dev.loqcenter.policy` | 4,518 | 93 | Copy of the file in `assets/` |
 | `src/loq-center.dcol` | 834 | 17 | Copy of the file in `assets/` |
 | `loq_controller_install.sh` | 19,761 | 481 | `installer/` |
 | `loq_rgb.sh` | 52,929 | 1394 | RGB installer parts, rules and plugin |
@@ -72,7 +72,7 @@ These are generated from the part files, so edit the parts, not these.
 
 ## app/ (the window)
 
-224 small Python files, joined into `src/loq-center`. It runs as your normal user. Each file holds one function, one small class or a few related constants, so any change touches a few lines in one place. A bold row is the old larger file; the rows under it are its pieces, in join order.
+231 small Python files, joined into `src/loq-center`. It runs as your normal user. Each file holds one function, one small class or a few related constants, so any change touches a few lines in one place. A bold row is the old larger file; the rows under it are its pieces, in join order.
 
 ### core/
 
@@ -86,6 +86,8 @@ These are generated from the part files, so edit the parts, not these.
 | `core/labels/charge_labels.py` | 30 | 1,737 | Defines `CHARGE_LABELS`, `PROFILE_LABELS`, `PROFILE_HELP`, `CHARGER_ONLY` … |
 | `core/labels/toggle_labels.py` | 3 | 67 | Defines `TOGGLE_LABELS` |
 | `core/labels/lid_labels.py` | 23 | 1,278 | Defines `LID_LABELS`, `LID_CHOICES`, `LID_WHERE`, `LID_HELP`, `LID_PROPS` … |
+| `core/labels/lock_labels.py` | 3 | 162 | Defines `KEY_LOCK_LABELS`, `KEY_LOCK_LEDS` |
+| `core/labels/oc_labels.py` | 3 | 174 | Defines `OC_TITLES`, `OC_STEPS` |
 | **`core/idle_defaults/`** | | | Sleep time presets and the default hypridle config |
 | `core/idle_defaults/idle_presets.py` | 9 | 271 | Defines `IDLE_PRESETS` |
 | `core/idle_defaults/default_hypridle_template.py` | 34 | 616 | Defines `DEFAULT_HYPRIDLE_TEMPLATE` |
@@ -132,6 +134,12 @@ These are generated from the part files, so edit the parts, not these.
 | `features/performance/profiles/profile_info.py` | 22 | 875 | Defines `profile_info` |
 | `features/performance/profiles/set_profile.py` | 20 | 1,070 | Defines `set_profile` |
 | `features/toggles.py` | 18 | 459 | Defines `toggle_info`, `set_toggle` |
+| **`features/locks/`** | | | Caps Lock and Num Lock |
+| `features/locks/key_lock_info.py` | 10 | 465 | Reads the Caps and Num Lock state from the keyboard LEDs |
+| `features/locks/set_key_lock.py` | 3 | 136 | Defines `set_key_lock` (calls the root helper) |
+| **`features/overclock/`** | | | NVIDIA clock offsets |
+| `features/overclock/overclock.py` | 17 | 640 | Defines `read_overclock`, `set_overclock` (call the root helper) |
+| `features/overclock/oc_options.py` | 17 | 994 | Defines `oc_options`, `oc_summary` |
 | **`features/brightness/`** | | | Screen and keyboard light through `brightnessctl` |
 | `features/brightness/led_info.py` | 21 | 633 | Defines `led_info`, `backlight_info` |
 | `features/brightness/keyboard_info.py` | 25 | 696 | Defines `keyboard_info`, `set_led`, `set_brightness` |
@@ -157,7 +165,7 @@ These are generated from the part files, so edit the parts, not these.
 | `features/sensors/gpu_temp/gpu_temp.py` | 27 | 1,137 | GPU temperature for the Dashboard. It never wakes a sleeping NVIDIA GPU |
 | **`features/sensors/system/`** | | | CPU load, memory and a snapshot of all readings |
 | `features/sensors/system/cpu_meter.py` | 28 | 905 | Defines `CpuMeter`, `memory_info` |
-| `features/sensors/system/snapshot.py` | 14 | 882 | Defines `snapshot` (with optional on-demand sub-window `details`) |
+| `features/sensors/system/snapshot.py` | 14 | 908 | Defines `snapshot` (with optional on-demand sub-window `details`) |
 | **`features/sensors/details/`** | | | Rolling history and on-demand telemetry for Dashboard sub-windows |
 | `features/sensors/details/metric_history.py` | 45 | 1,531 | Rolling sample history and session min/avg/max (`MetricHistory`) |
 | `features/sensors/details/proc_processes.py` | 70 | 2,483 | Top CPU and resident-memory processes read directly from `/proc` |
@@ -243,19 +251,20 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/window/tabs/smart_switch/build.py` | 60 | 2,472 | Smart Switch tab: layout |
 | `ui/window/tabs/smart_switch/view.py` | 29 | 1,385 | Smart Switch tab: showing the settings |
 | `ui/window/tabs/smart_switch/events.py` | 55 | 1,946 | Smart Switch tab: user changes |
-| `ui/window/tabs/display/build.py` | 33 | 1,513 | Display tab: layout |
+| `ui/window/tabs/display/build.py` | 42 | 2,010 | Display tab: layout |
 | `ui/window/tabs/display/background.py` | 42 | 1,544 | Display tab: window background |
 | `ui/window/tabs/display/brightness.py` | 21 | 569 | Display tab: brightness slider |
-| `ui/window/tabs/graphics/sensors.py` | 36 | 1,626 | Graphics tab: layout and NVIDIA sensors |
+| `ui/window/tabs/graphics/sensors.py` | 37 | 1,661 | Graphics tab: layout and NVIDIA sensors |
 | `ui/window/tabs/graphics/mode.py` | 130 | 7,286 | Graphics tab: GPU / MUX mode |
+| `ui/window/tabs/graphics/overclock.py` | 73 | 3,259 | Graphics tab: overclock card (read, pick, apply, back to stock) |
 | `ui/window/tabs/system.py` | 102 | 4,071 | System tab: what this computer is made of (read from the system, not typed in) |
-| `ui/window/refresh/loop.py` | 96 | 4,192 | Periodic refresh. show_data() hands the new data to the show_* mixins and sub-windows |
+| `ui/window/refresh/loop.py` | 96 | 4,206 | Periodic refresh. show_data() hands the new data to the show_* mixins and sub-windows |
 | `ui/window/refresh/dashboard.py` | 87 | 4,530 | Fills the dashboard, updates rolling metric history and the title row |
 | `ui/window/refresh/fans.py` | 20 | 879 | Fills the Dashboard fan box |
 | `ui/window/refresh/power.py` | 68 | 3,231 | Fills the Power tab |
-| `ui/window/refresh/hardware.py` | 55 | 2,357 | Fills the Display, Graphics and Smart Switch tabs and the switches |
+| `ui/window/refresh/hardware.py` | 63 | 2,731 | Fills the Display, Graphics and Smart Switch tabs and the switches |
 | `ui/window/size.py` | 30 | 1,298 | Defines `WINDOW_SIZE`, `WINDOW_MARGIN`, `window_size`, `WindowFitMixin` |
-| `ui/window/window.py` | 94 | 4,294 | The LOQ Center window. Its behaviour lives in the mixins under ui/window/ |
+| `ui/window/window.py` | 94 | 4,310 | The LOQ Center window. Its behaviour lives in the mixins under ui/window/ |
 
 ### ui/ (drawings, theme, controls)
 
@@ -356,19 +365,21 @@ These are generated from the part files, so edit the parts, not these.
 
 ## helper/ (root actions)
 
-59 small files, joined into `src/loq-center-helper`. It runs as root and accepts only the actions listed in `main/main.py`. A bold row is the old larger file; the rows under it are its pieces.
+68 small files, joined into `src/loq-center-helper`. It runs as root and accepts only the actions listed in `main/main.py`. A bold row is the old larger file; the rows under it are its pieces.
 
 ### helper/
 
 | File (in helper/) | Lines | Bytes | What it does |
 | --- | --- | --- | --- |
-| `base/imports.py` | 30 | 980 | Root helper for LOQ Center, run through pkexec. Only whitelisted actions exist |
+| `base/imports.py` | 32 | 1,008 | Root helper for LOQ Center, run through pkexec. Only whitelisted actions exist |
 | **`base/constants/`** | | | File paths, PATH-resolved `ENVYCONTROL`, allowed values and firmware IDs |
 | `base/constants/sys.py` | 30 | 630 | Defines `SYS`, `COOLING_STATE`, `CLEAN_ENV`, `ENVYCONTROL` … |
 | `base/constants/mux_pending.py` | 28 | 653 | Defines `MUX_PENDING`, `GAMEZONE_GUID`, `MUX_MODES`, `MUX_LABELS` … |
 | `base/constants/igpu_trying.py` | 29 | 764 | Defines `IGPU_TRYING`, `IGPU_TRIES`, `NVIDIA_MODULES`, `PROC_MODULES` … |
 | `base/constants/ppd_names.py` | 3 | 97 | Defines `PPD_NAMES` |
 | `base/constants/lid.py` | 18 | 706 | Defines `LID_DROPIN`, `LID_ACTIONS`, `LID_SOURCES`, `LOGIND`, `LOGIND_DIRS` |
+| `base/constants/keys.py` | 7 | 214 | Defines `KEY_LOCKS`, `LED_DIR`, `EV_SYN`, `EV_KEY` |
+| `base/constants/oc.py` | 13 | 477 | Defines `OC_LIMITS`, `OC_PARTS`, `NVML_ERRORS` |
 | **`base/core/`** | | | Error type, one-at-a-time lock, `find_bin`, safe read and write |
 | `base/core/fail.py` | 24 | 680 | Defines `Fail`, `exclusive`, `read` |
 | `base/core/safe_read.py` | 24 | 503 | Defines `safe_read`, `write`, `safe_write`, `find_bin` |
@@ -399,6 +410,15 @@ These are generated from the part files, so edit the parts, not these.
 | `lid/reload_logind.py` | 16 | 678 | Defines `reload_logind`, `wait_for_lid` (SIGHUP, then waits until logind shows the change) |
 | `lid/lid_overrides.py` | 8 | 346 | Other logind files that also set a lid or power-button action |
 | `lid/set_lid.py` | 26 | 1,145 | Defines `set_lid`: write, reload, check, undo on failure |
+| **`keys/`** | | | Presses Caps Lock or Num Lock |
+| `keys/lock_state.py` | 8 | 383 | Lock state from the keyboard LEDs |
+| `keys/lock_devices.py` | 8 | 518 | Finds the keyboard event devices that have a lock's LED |
+| `keys/inject_key.py` | 17 | 654 | Defines `inject_key`: press and release a key inside a real keyboard's event device |
+| `keys/set_lock.py` | 30 | 1,247 | Defines `set_lock`: press only when needed, then wait for the LED |
+| **`oc/`** | | | NVIDIA clock offsets |
+| `oc/nvml.py` | 49 | 1,976 | Defines class `Nvml`: NVML through ctypes |
+| `oc/read_overclock.py` | 13 | 532 | Defines `read_overclock` (JSON) |
+| `oc/set_overclock.py` | 46 | 2,266 | Defines `oc_value`, `set_overclock`: check, set, read back, undo, check it survived |
 | `cooling/collect.py` | 45 | 1,823 | Defines `_collect_cooling_state` |
 | `cooling/state.py` | 29 | 960 | Switches to Custom (purple) and remembers its own power limits the first time |
 | `cooling/restore.py` | 51 | 1,893 | Defines `_restore_cooling` |
@@ -434,7 +454,7 @@ These are generated from the part files, so edit the parts, not these.
 | `gpu/igpu/igpu_boot.py` | 25 | 950 | Runs at every startup, before the login screen. The firmware remembers iGPU only |
 | `gpu/igpu/remove_nvidia.py` | 22 | 796 | Defines `remove_nvidia` |
 | **`main/`** | | | The fixed list of allowed actions |
-| `main/main.py` | 55 | 2,016 | Defines `main` |
+| `main/main.py` | 63 | 2,366 | Defines `main` |
 | `main/entry_point.py` | 2 | 56 | Start-up code |
 
 ## installer/ (installer parts)
@@ -535,24 +555,24 @@ These 68 files test, build and describe the app. Sizes are in bytes.
 
 | File | Bytes | What it does |
 | --- | --- | --- |
-| `README.md` | 9,171 | Features, install, Secure Boot MOK guide and troubleshooting |
+| `README.md` | 9,553 | Features, install, Secure Boot MOK guide and troubleshooting |
 | `LICENSE` | 35,150 | Licence text |
 | `Makefile` | 467 | Short commands: build, check, test, run, status |
 | `.gitignore` | 19 | Keeps Python cache files out of Git |
 | `loq_controller_install.sh` | 19,761 | Install, update and uninstall the app |
 | `loq_rgb.sh` | 52,929 | Install or remove the RGB tab |
-| `src/loq-center` | 411,326 | The built app |
-| `src/loq-center-helper` | 53,042 | The built root helper |
-| `src/dev.loqcenter.policy` | 2,896 | Permission rules to install |
+| `src/loq-center` | 418,118 | The built app |
+| `src/loq-center-helper` | 61,687 | The built root helper |
+| `src/dev.loqcenter.policy` | 4,518 | Permission rules to install |
 | `src/loq-center.dcol` | 834 | HyDE colour template to install |
-| `docs/ARCHITECTURE.md` | 18,097 | Where each part lives and how to edit it |
+| `docs/ARCHITECTURE.md` | 21,557 | Where each part lives and how to edit it |
 | `icon/loq-center.svg` | 1,790 | App icon |
 
 ### assets/ and tools/
 
 | File | Bytes | What it does |
 | --- | --- | --- |
-| `assets/dev.loqcenter.policy` | 2,896 | Which actions need a password |
+| `assets/dev.loqcenter.policy` | 4,518 | Which actions need a password |
 | `assets/loq-center.dcol` | 834 | HyDE colour template |
 | `assets/wallpapers/dashboard.svg` | 20,387 | Dashboard tab background |
 | `assets/wallpapers/power.svg` | 23,617 | Power tab background |
@@ -594,6 +614,8 @@ These 68 files test, build and describe the app. Sizes are in bytes.
 | `test_helper_igpu.py` | 12,238 | Firmware iGPU mode, boot step and `find_bin` lookup |
 | `test_helper_mux.py` | 2,959 | Screen switch checks |
 | `test_lid.py` | 12,105 | Lid and power button: helper file and reload, undo on failure, Power tab card and its questions |
+| `test_keys.py` | 10,958 | Caps/Num Lock: LEDs, key sent to the keyboard device, Display card, Fn lock placement |
+| `test_overclock.py` | 10,373 | Overclock: helper against a made-up NVML, button list, card questions |
 | `test_graphics_amd_envy.py` | 14,965 | AMD and `envycontrol` cases |
 | `test_hardware_variants.py` | 7,796 | Intel and AMD model variants, CPU and GPU cooling caps |
 | `test_helper_memory.py` | 1,341 | Memory reading |

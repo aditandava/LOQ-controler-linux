@@ -5,7 +5,7 @@ class Window(
         WindowFitMixin, DashboardMixin, LiveDashboardMixin, FanCardMixin, SubWindowsMixin, PowerMixin,
         SmartSwitchMixin, SmartSwitchViewMixin, SmartSwitchEventsMixin,
         DisplayMixin, BackgroundPickerMixin, BrightnessMixin,
-        GraphicsMixin, GpuModeMixin, SystemMixin,
+        GraphicsMixin, OverclockMixin, GpuModeMixin, SystemMixin,
         RefreshMixin, ShowDashboardMixin, ShowFansMixin, ShowPowerMixin, ShowHardwareMixin):
     """The LOQ Center window. Its behaviour lives in the mixins under ui/window/."""
 

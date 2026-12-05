@@ -56,6 +56,8 @@ The built files must not change; `git diff --stat` on `src/` should show nothing
 | `core/main.py` | `main()` and CLI flags |
 | `features/battery/` | time left (`estimate/`), battery info (`info/`), charge mode (`charge/`) |
 | `features/sysinfo/` | System tab facts: PCI names (`pci/`), one folder per card (`hardware/`), GPU rows, the whole report, memory modules and NVIDIA memory (`report/`) |
+| `features/overclock/` | NVIDIA clock offsets: `read_overclock`, `set_overclock`, the button list (`oc_options`) |
+| `features/locks/` | Caps Lock and Num Lock: state from the keyboard LEDs (`key_lock_info`), `set_key_lock` |
 | `features/idle/` | hypridle process and config (`hypridle/`), sleep timer (`timer/`) |
 | `features/lid/` | what closing the lid and pressing the power button do: reads the running systemd-logind, the note under the buttons, `set_lid_action` |
 | `features/performance/` | what the machine offers (`detect/`), profiles (`profiles/`) |
@@ -126,6 +128,41 @@ repeatable blink, no random numbers), and a 24-piece ring shows the percentage. 
 filled once, so a frame costs about 110 fills at most. Both pictures keep to `METER_FPS` (30), and `MeterArt` still
 holds them still when GTK animations are off. To change the look, edit the draw files; the unit tests in
 `tests/test_gpu_meter_drawing.py` check the colours, the light-up order and that every state draws.
+
+### NVIDIA overclock (Graphics tab)
+The card "NVIDIA overclock" sets the GPU and memory clock offsets through NVIDIA's NVML library, the same driver
+interface other Linux tuning tools use. It is not a BIOS setting and it does not touch the BIOS. CPU overclocking is not
+offered: Linux has no safe, supported way to do it on this laptop.
+- **Reading** (`oc-read`, helper action, no password): offsets, the range the driver allows and persistence mode, as JSON.
+  It wakes the GPU, so it only runs when the user presses "Read GPU clocks", like the sensor read.
+- **Writing** (`helper/oc/set_overclock.py`, action `oc <gpu MHz> <memory MHz>`, root, `auth_admin_keep`): checks the
+  numbers (hard limits +-250 GPU, +-500 memory, then the driver's own range), turns on persistence mode, sets both
+  offsets, reads them back, and undoes the change if anything fails. It then opens a fresh NVML session and checks the
+  offsets survived, because the driver forgets them when the GPU powers down. Back to stock (0, 0) turns persistence mode
+  off again so the GPU can sleep.
+- **NVML** is called through `ctypes` (`helper/oc/nvml.py`), so no extra Python package is needed. A driver without the
+  offset functions (older than 555) gives a clear message.
+- **Buttons** (`core/labels/oc_labels.py`): GPU 0/+50/+100/+150/+200 MHz, memory 0/+100/+200/+300/+400 MHz, cut to the
+  driver's range. A value set elsewhere is shown as its own button. Raising a clock asks first.
+- Offsets are never applied at boot, so a bad value is cleared by a reboot.
+
+### Keyboard locks (Display tab)
+The Display tab card "Keyboard locks" holds Caps Lock, Num Lock and Fn lock. Each row appears only when the machine has it.
+- **Caps and Num Lock, reading** (`features/locks/key_lock_info.py`): the LEDs `/sys/class/leds/*::capslock` and
+  `*::numlock`. A lock is on when any keyboard shows it on, so it follows the physical key within a refresh. A lock with
+  no LED is hidden, because its state could not be shown or checked.
+- **Caps and Num Lock, writing** (`helper/keys/`, root, action `lock caps|num 0|1`): Linux has no switch for the lock
+  state, only for the LED. The helper finds the `/dev/input/event*` node next to the LED (`lock_devices`, built-in
+  keyboard first), writes a press and a release of the key into it (`inject_key`), and waits up to 1.5 s for the LED to
+  change. The kernel passes that to every reader of the device, so the desktop sees an ordinary keypress on the real
+  keyboard, with its own lock state and LEDs. That works the same on Hyprland, other Wayland compositors, X11 and the
+  text console, and needs no extra program or module. It never presses when the lock is already as asked, and tries a
+  second keyboard (for example a USB one) only when the first did not change the LED. The press goes to the focused
+  window, which is LOQ Center itself after a click.
+- **Polkit:** `dev.loqcenter.lock` (argv1 `lock`) is `allow_active yes`, like the other switches. It can only press these
+  two keys.
+- **Fn lock** is the existing `fn_lock` device switch (`features/toggles.py`, helper `set toggle`, the ideapad driver's
+  `fn_lock` file). It is only drawn inside this card; the Device switches card now holds only the camera.
 
 ### Lid and power button
 The Power tab card "Lid and power button" has three rows: lid closed on battery, lid closed on the charger, and power
@@ -217,7 +254,7 @@ screen to the new ones in `MODE_FADE_SECONDS`, on the same timer as the slide. N
 `docs/LOQ Center file guide.md` lists every file, its size, and what it covers (one row per small module).
 
 ## Checks
-`make check` rebuilds, compiles every section, runs `bash -n` on the scripts and on every installer piece, and the 297 unit tests
+`make check` rebuilds, compiles every section, runs `bash -n` on the scripts and on every installer piece, and the 332 unit tests
 in `tests/`. The GTK window itself needs a desktop session: use `make run`.
 
 Tests are in small `tests/test_*.py` files, one subject each. Set-up that several of them share is in
