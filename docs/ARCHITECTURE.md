@@ -32,21 +32,14 @@ one place, and a file name tells you what is inside.
 - A section that used to be one larger file is now a **folder with the same name** (`helper/gpu/mux.py`
   became `helper/gpu/mux/`). Its pieces are listed in `manifest.txt` in the same order the old file had.
 - A piece is named after its first definition (`set_mux.py`, `draw_blades.py`, `read_memory.py`).
-- Functions are cut only between top-level definitions, so every piece compiles on its own (`make check`
+- Pieces are cut only between top-level definitions, so every piece compiles on its own (`make check`
   compiles each one, and runs `bash -n` on each shell piece).
-- A **large class is cut into several small mixin classes**, one piece each, named after their first
-  method (`FanWheelInitMixin` in `fan_init.py`, `FanWheelSpinMixin` in `set_rpm.py`, ...). The **last piece
-  of the folder** (`fan_wheel.py`) joins them under the original name, `class FanWheel(FanWheelInitMixin,
-  FanWheelSpinMixin, ...)`, so nothing else in the program changes. Class attributes (such as
-  `DashboardMixin.METER_KINDS`) live in the first piece. Methods may use each other freely: they all end
-  up on the same object.
-- Splitting the code this way was checked against the old build: every function in `src/loq-center`,
-  `src/loq-center-helper` and `plugins/rgb/rgb.py` has the same bytecode as before.
-- A single function that is longer than 30 lines stays in one file, because a function cannot be cut
-  across files: `Window.__init__`, `ask_gpu`, the GPU compute update, a few drawing functions,
-  `helper/main/main.py` and the big cooling functions. Splitting those means a real refactor.
-- `tools/build.py` refuses a manifest that lists a file twice or lists a missing file, and a file that is
-  not listed (it would not ship).
+- Joining the pieces gives the same text as the old file, so `src/loq-center`, `src/loq-center-helper`,
+  `plugins/rgb/rgb.py`, `loq_controller_install.sh` and `loq_rgb.sh` did not change when the code was split.
+- A single function or class that is longer than 30 lines stays in one file, because a class body cannot
+  be cut across files. These are the mixin classes of the window and the RGB tab, a few drawing
+  functions, `helper/main/main.py` and the big cooling functions. Splitting them means a real refactor
+  (several smaller mixins), not just moving text.
 
 **Add a module:** create the file, add one line for it in the folder's `manifest.txt` at the place where
 it must run, and run `make check`. **Split a file that grew:** make a folder with its name, move each
@@ -64,6 +57,7 @@ The built files must not change; `git diff --stat` on `src/` should show nothing
 | `features/battery/` | time left (`estimate/`), battery info (`info/`), charge mode (`charge/`) |
 | `features/sysinfo/` | System tab facts: PCI names (`pci/`), one folder per card (`hardware/`), GPU rows, the whole report, memory modules and NVIDIA memory (`report/`) |
 | `features/idle/` | hypridle process and config (`hypridle/`), sleep timer (`timer/`) |
+| `features/lid/` | what closing the lid and pressing the power button do: reads the running systemd-logind, the note under the buttons, `set_lid_action` |
 | `features/performance/` | what the machine offers (`detect/`), profiles (`profiles/`) |
 | `features/graphics/` | NVIDIA state (`status/`), GPU / MUX switching (`switching/`) |
 | `features/sensors/` | temperature and fans (`thermal/`), GPU temperature (`gpu_temp/`), CPU, memory, `snapshot()` (`system/`), on-demand sub-window telemetry and rolling history (`details/`) |
@@ -79,7 +73,7 @@ The built files must not change; `git diff --stat` on `src/` should show nothing
 | `ui/window/tabs/` | the tabs: `dashboard.py`, `fan_card.py`, `power.py`, `smart_switch/`, `display/`, `graphics/`, `system.py` |
 | `ui/window/subwindows/` | clickable Dashboard card sub-windows: `sparkline.py`, `core_bars.py`, `helpers.py`, `cpu_temp.py`, `cpu_load.py`, `memory.py`, `battery.py`, `power.py`, `manager.py` |
 | `ui/window/refresh/` | periodic refresh (`loop.py`) and the `show_*` methods that fill the tabs |
-| `ui/window/actions.py`, `theme_loader/`, `events.py` | busy state and background work, CSS loading and following HyDE live, key/close |
+| `ui/window/actions.py`, `theme_loader.py`, `events.py` | busy state and background work, CSS loading and following HyDE live, key/close |
 | `ui/window/size.py`, `window.py` | fitting the window to the screen; `class Window(...mixins)` and its constructor |
 
 ### Add a new tab
@@ -88,7 +82,7 @@ The built files must not change; `git diff --stat` on `src/` should show nothing
 2. Add `MyTabMixin` to the bases in `ui/window/window.py` and call `self.build_mytab()` where the
    other pages are built in `Window.__init__`.
 3. For periodic updates, add a `show_mytab(self, data)` method in `ui/window/refresh/` and call it
-   from `show_data` in `refresh/loop/stat.py`.
+   from `show_data` in `refresh/loop.py`.
 4. Put the system access in `app/features/mytab.py`; if it needs root, add an action to
    `helper/` **and** `assets/dev.loqcenter.policy`.
 5. List the new files in `app/manifest.txt` (feature file before the mixin, mixin before `window.py`).
@@ -104,7 +98,7 @@ Inside the folder: `constants.py` (sizes and times), `maths/` (`thumb_geometry` 
 display), `widget.py` (`class SlimScroll`) and its parts `animation.py`, `follow.py`, `pointer.py` and `drawing/`.
 
 ### Following HyDE live
-`ThemeMixin.watch_theme()` (`ui/window/theme_loader/on_theme_change.py`) watches `~/.config/loq-center` with a `Gio` file monitor. When
+`ThemeMixin.watch_theme()` (`ui/window/theme_loader.py`) watches `~/.config/loq-center` with a `Gio` file monitor. When
 `theme.css` or `rgb.json` changes (written in place, swapped in by rename, or written in pieces) it waits 250 ms for the
 writing to stop, reloads the CSS and calls every callback registered with `ui.on_theme_change(callback)`. The 2 s tick
 stays as a fallback and does the same when it sees a new `theme.css`. A plugin that wants to follow the theme registers
@@ -133,11 +127,31 @@ filled once, so a frame costs about 110 fills at most. Both pictures keep to `ME
 holds them still when GTK animations are off. To change the look, edit the draw files; the unit tests in
 `tests/test_gpu_meter_drawing.py` check the colours, the light-up order and that every state draws.
 
+### Lid and power button
+The Power tab card "Lid and power button" has three rows: lid closed on battery, lid closed on the charger, and power
+button pressed. Each offers Sleep (`suspend`), Power off (`poweroff`), Hibernate (only when logind says
+`CanHibernate`, or when it is already set) and Do nothing (`ignore`).
+- **Reading** (`features/lid/lid_info.py`): one `busctl get-property` call asks the *running* systemd-logind for
+  `HandleLidSwitch`, `HandleLidSwitchExternalPower`, `HandleLidSwitchDocked` and `HandlePowerKey`, so the card shows what
+  really happens, whichever file set it. `None` (card hidden) without `busctl`, without a lid switch or when logind does not
+  answer. A value LOQ Center has no button for (for example `lock`) highlights nothing and is named in the note.
+  `lid_slow_facts()` remembers "can hibernate" and the Hyprland rule scan for 30 s.
+- **Writing** (`helper/lid/set_lid.py`, root, action `lid battery|ac|button <action>`): reads the current values from
+  logind, changes one, writes all three keys to `/etc/systemd/logind.conf.d/90-loq-center-lid.conf` (written to a temp file
+  and renamed), sends logind `SIGHUP` (`systemctl kill -s HUP systemd-logind`; no session is touched), and waits up to
+  4 s until logind reports the new values. If it never does, the old file is put back, logind reloaded again, and the error
+  names any other `logind.conf.d` file that sets a lid action.
+- **Polkit:** `dev.loqcenter.lid` (argv1 `lid`) uses `auth_admin_keep`: one password, remembered for a few minutes.
+- **Questions:** Power off and Do nothing on the *lid* ask for confirmation (`LID_WARNINGS`); the power button does not.
+- **Notes:** the docked rule (external screen) is shown as read; a Hyprland config bind on the Lid Switch or `XF86PowerOff`
+  is reported, because it runs in addition to logind.
+- **Uninstall** removes the drop-in and reloads logind, so the system default returns.
+
 ### Dashboard sub-windows
 Each of the five Dashboard meter cards (`cpu_temp`, `cpu_use`, `memory`, `battery`, `watts`) is wrapped
-in `clickable_card()` (`ui/window/tabs/dashboard/apply_gpu_layout.py`) using a transparent `Gtk.EventBox` placed above child
+in `clickable_card()` (`ui/window/tabs/dashboard.py`) using a transparent `Gtk.EventBox` placed above child
 widgets (`set_above_child(True)`), so clicking anywhere on the card opens its `Gtk.Window` sub-window
-(`SubWindowsMixin`, joined in `ui/window/subwindows/manager/sub_windows_mixin.py`). Open sub-windows inherit `.loq` and `.subwin`
+(`SubWindowsMixin` in `ui/window/subwindows/manager.py`). Open sub-windows inherit `.loq` and `.subwin`
 styling, support a **Pin** (`set_keep_above`) toggle and `Escape` to close, and receive live updates from
 `RefreshMixin.show_data()`. `MetricHistory` (`features/sensors/details/metric_history.py`) tracks rolling
 samples for the Cairo `SparklineWidget` and session Min/Avg/Max, while `detail_snapshot()` only reads
@@ -150,6 +164,7 @@ per-core, per-sensor, process, and hardware details for sub-window keys that are
 | `base/` | imports, constants (`constants/`), `Fail`, `find_bin`, safe read/write (`core/`) |
 | `hardware/` | finding kernel nodes: profile (`profile_nodes/`), fans and `nvidia-smi` (`fan_gpu_nodes/`), memory (`memory_modules/`) |
 | `charge.py`, `power_limits.py` | charge mode, firmware power limits |
+| `lid/` | lid and power-button actions: writes `/etc/systemd/logind.conf.d/90-loq-center-lid.conf`, reloads logind with SIGHUP, checks logind took it and undoes the file if not |
 | `fans/` | ACPI calls (`acpi/`), fan control (`control/`) |
 | `cooling/` | save state, CPU and dynamic GPU clock limits (`limit_cpu/`, `limit_gpu/`), apply, restore |
 | `profiles/` | write a profile (`write/`), Max power, Ultra saver, switches |
@@ -168,7 +183,7 @@ function), add a `case` in `main()`, and a polkit action in `assets/dev.loqcente
 `register(ui)`. Inside: `base/` (imports, constants, CSS), `device/` (discovery, packet, transport),
 `tab/` (one mixin per card, plus refresh, actions and the mode selector), `state/`, `colors/`, `hyde_sync/`.
 `installer/` is the template for `loq_rgb.sh`, where `@@RULES@@` and `@@PLUGIN@@` are filled in.
-Add a keyboard PID in `70-ite-kbd.rules` *and* in `parts/base/constants/sys.py` (`ITE_PIDS`).
+Add a keyboard PID in `70-ite-kbd.rules` *and* in `parts/base/constants.py` (`ITE_PIDS`, in `base/constants/`).
 The rule file's number must stay below 73, because systemd's `73-seat-late.rules` is what turns the
 `uaccess` tag into access for the logged-in user. The installer removes the old `99-` file.
 
@@ -202,7 +217,7 @@ screen to the new ones in `MODE_FADE_SECONDS`, on the same timer as the slide. N
 `docs/LOQ Center file guide.md` lists every file, its size, and what it covers (one row per small module).
 
 ## Checks
-`make check` rebuilds, compiles every section, runs `bash -n` on the scripts and on every installer piece, and the 245 unit tests
+`make check` rebuilds, compiles every section, runs `bash -n` on the scripts and on every installer piece, and the 297 unit tests
 in `tests/`. The GTK window itself needs a desktop session: use `make run`.
 
 Tests are in small `tests/test_*.py` files, one subject each. Set-up that several of them share is in

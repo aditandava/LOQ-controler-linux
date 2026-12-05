@@ -9,6 +9,7 @@ DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 BIN="$HOME/.local/bin"
 HELPER=/usr/local/libexec/loq-center-helper
 POLICY=/usr/share/polkit-1/actions/dev.loqcenter.policy
+LID_DROPIN=/etc/systemd/logind.conf.d/90-loq-center-lid.conf
 IGPU_SERVICE=/etc/systemd/system/loq-center-igpu.service
 DCOL="$CONFIG/hyde/wallbash/always/loq-center.dcol"
 DESKTOP="$DATA/applications/loq-center.desktop"
@@ -101,10 +102,14 @@ if [ "${1:-}" = "--uninstall" ]; then
   if [ -f "$IGPU_SERVICE" ]; then
     sudo systemctl disable loq-center-igpu.service >/dev/null 2>&1 || true
   fi
+  if [ -f "$LID_DROPIN" ]; then  # the lid goes back to the system's own action
+    sudo rm -f "$LID_DROPIN"
+    sudo systemctl kill -s HUP systemd-logind >/dev/null 2>&1 || true
+  fi
   sudo rm -f "$HELPER" "$POLICY" "$IGPU_SERVICE" /var/lib/loq-center-igpu.trying
   sudo systemctl daemon-reload >/dev/null 2>&1 || true
   reload_hypr
-  say "Removed. Battery and performance settings stay as you last set them."
+  say "Removed. Battery and performance settings stay as you last set them; the lid action is back to the system default."
   exit 0
 fi
 [ -z "${1:-}" ] || die "Unknown option: $1"

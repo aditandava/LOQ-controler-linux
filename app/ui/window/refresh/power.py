@@ -47,6 +47,14 @@ class ShowPowerMixin:
             self.idle_row.update([(k, v[0]) for k, v in IDLE_PRESETS.items()], idle["active"])
             self.idle_note.set_text(idle["note"])
 
+    def show_lid(self, data):
+        lid = data.get("lid")
+        self.visible(self.lid_card, lid is not None)
+        if lid:
+            for source, row in self.lid_rows.items():
+                row.update(lid["options"], lid[source], LID_HELP)
+            self.lid_note.set_text(lid["note"])
+
     def show_health(self, data):
         battery = data["battery"]
         lines = []

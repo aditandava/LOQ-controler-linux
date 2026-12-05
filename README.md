@@ -10,7 +10,7 @@ Manage performance, battery, display, GPU mode and the optional 4-zone RGB keybo
 | Area | What you can do |
 |---|---|
 | **Dashboard** | See live system readings and apply a preset: Ultra saver, Battery saver, Daily or Performance |
-| **Power** | Choose a performance mode and charging mode, set the sleep timer, check battery health |
+| **Power** | Choose a performance mode and charging mode, set the sleep timer, choose what the lid and power button do, check battery health |
 | **Smart Switch** | Apply separate settings on charger and on battery: performance, refresh rate, sleep time, brightness |
 | **Display** | Set refresh rate, brightness and keyboard light, toggle Fn lock and camera, change the app background |
 | **Graphics** | Read NVIDIA sensors and switch between Integrated, Hybrid and dGPU only |
@@ -23,6 +23,7 @@ The options you see depend on what your laptop and installed tools support.
 - **Performance:** Quiet, Balanced, Performance, Max power, Cooling, Ultra saver
 - **Charging:** Battery care, Full charge, Rapid charge
 - **Sleep timer:** 5, 10 or 30 minutes, or Never (uses `hypridle`)
+- **Lid and power button:** Sleep, Power off, Hibernate (when your system can) or Do nothing, for closing the lid (set separately on battery and on the charger) and for pressing the power button (uses `systemd-logind`)
 
 Performance, Max power and Cooling need the charger.
 

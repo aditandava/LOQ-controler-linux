@@ -118,6 +118,24 @@ BIOS_HINT = "You can still change it in the BIOS (F2 at startup, Graphics Device
 PPD_NAMES = {"low-power": "power-saver", "balanced": "balanced", "performance": "performance"}
 
 
+LID_DROPIN = Path("/etc/systemd/logind.conf.d/90-loq-center-lid.conf")  # the only file the lid action writes
+
+
+LID_ACTIONS = ("suspend", "poweroff", "hibernate", "ignore")
+
+
+LID_SOURCES = {"battery": "HandleLidSwitch", "ac": "HandleLidSwitchExternalPower",
+               "button": "HandlePowerKey"}  # source -> logind setting
+
+
+LID_WORDS = {"battery": "Lid closed on battery", "ac": "Lid closed on the charger", "button": "Power button"}
+
+
+LOGIND = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
+
+
+LOGIND_DIRS = ("/etc/systemd/logind.conf.d", "/run/systemd/logind.conf.d", "/usr/local/lib/systemd/logind.conf.d",
+               "/usr/lib/systemd/logind.conf.d")
 class Fail(Exception):
     pass
 
@@ -448,6 +466,100 @@ def nvidia_present():
                for dev in (SYS / "bus/pci/devices").glob("*"))
 
 
+def logind_tool(name, *args, timeout=10):
+    """Runs one systemd tool with a clean environment. Raises Fail when it is missing or hangs."""
+    exe = find_bin(name)
+    if exe is None:
+        raise Fail(f"{name} is not installed.")
+    try:
+        return subprocess.run([exe, *args], capture_output=True, text=True, errors="replace",
+                              env=CLEAN_ENV, check=False, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Fail(f"{name} did not answer in time.")
+def lid_read():
+    """What the running systemd-logind does for the lid and the power button: {"battery": ..., "ac": ..., "button": ...}.
+    None when logind cannot be asked."""
+    done = logind_tool("busctl", "get-property", *LOGIND, *LID_SOURCES.values())
+    values = re.findall(r'^s "([^"]*)"$', done.stdout, re.M)
+    if done.returncode != 0 or len(values) != len(LID_SOURCES):
+        return None
+    return dict(zip(LID_SOURCES, values))
+def can_hibernate():
+    """True when logind says this machine can hibernate (swap is set up and resume= is on the boot line)."""
+    done = logind_tool("busctl", "call", *LOGIND, "CanHibernate")
+    return done.returncode == 0 and re.search(r'"(yes|challenge)"', done.stdout) is not None
+def write_lid_file(values):
+    """Writes the drop-in in one step, so logind never sees half a file.
+    Returns the old text, or None when the file did not exist."""
+    for value in values.values():
+        if not re.fullmatch(r"[a-z-]+", value):
+            raise Fail(f"Unexpected lid action from systemd-logind: {value!r}")
+    old = LID_DROPIN.read_text() if LID_DROPIN.exists() else None
+    LID_DROPIN.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    lines = [f"{LID_SOURCES[source]}={values[source]}" for source in LID_SOURCES]  # all three are pinned
+    text = ("# Written by LOQ Center (Power tab). Delete this file to go back to the system default.\n"
+            "[Login]\n" + "\n".join(lines) + "\n")
+    temp = LID_DROPIN.with_name(LID_DROPIN.name + ".tmp")  # not *.conf, so logind ignores it
+    temp.write_text(text)
+    os.chmod(temp, 0o644)
+    os.replace(temp, LID_DROPIN)
+    return old
+def restore_lid_file(old):
+    """Puts the drop-in back as it was before a change that did not take effect."""
+    if old is None:
+        LID_DROPIN.unlink(missing_ok=True)
+    else:
+        LID_DROPIN.write_text(old)
+def reload_logind():
+    """Makes systemd-logind re-read its settings. SIGHUP is the supported way: no session is touched."""
+    done = logind_tool("systemctl", "kill", "-s", "HUP", "systemd-logind")
+    if done.returncode != 0:
+        raise Fail(f"Could not reload systemd-logind: {done.stderr.strip() or done.stdout.strip()}")
+
+
+def wait_for_lid(wanted, seconds=4.0):
+    """True once the running logind reports `wanted`. It re-reads its files a moment after SIGHUP."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if lid_read() == wanted:
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.2)
+def lid_overrides():
+    """Other logind files that also set a lid action: they can win over ours."""
+    found = []
+    for folder in LOGIND_DIRS:
+        for path in sorted(Path(folder).glob("*.conf")):
+            if path != LID_DROPIN and "HandleLidSwitch" in (safe_read(path) or ""):
+                found.append(str(path))
+    return found
+def set_lid(source, action):
+    """Chooses what closing the lid (source "battery" or "ac") or pressing the power button ("button") does.
+    The action is one of LID_ACTIONS."""
+    if source not in LID_SOURCES or action not in LID_ACTIONS:
+        raise Fail("Unknown lid setting.")
+    if action == "hibernate" and not can_hibernate():
+        raise Fail("This system cannot hibernate: it needs swap and a resume= boot option.")
+    now = lid_read()
+    if now is None:
+        raise Fail("systemd-logind did not answer, so the lid action cannot be changed.")
+    wanted = {**now, source: action}
+    old = write_lid_file(wanted)
+    try:
+        reload_logind()
+        applied = wait_for_lid(wanted)
+    except Fail:
+        restore_lid_file(old)
+        raise
+    if not applied:
+        restore_lid_file(old)
+        with contextlib.suppress(Fail):
+            reload_logind()
+        others = lid_overrides()
+        raise Fail("systemd-logind did not take the new lid action."
+                   + (f" Another file also sets it: {', '.join(others)}" if others else " Reboot and try again."))
+    print(f"{LID_WORDS[source]}: {action}")
 def _collect_cooling_state():
     state = {"files": {}, "policies": {}, "rapl": {}, "wmi_other": {}}
 
@@ -1215,6 +1327,9 @@ def main(argv):
             case ["set", "toggle", name, value]:
                 with exclusive():
                     set_toggle(name, value)
+            case ["lid", source, action]:
+                with exclusive():
+                    set_lid(source, action)
             case ["read", "memory"]:
                 read_memory()
             case ["watch", "fans"]:
@@ -1236,7 +1351,7 @@ def main(argv):
                 with exclusive():
                     switch_gpu(mode)
             case _:
-                print("Usage: set charge|profile|toggle ... | read memory | power profile cooling|max-power | "
+                print("Usage: set charge|profile|toggle ... | lid battery|ac|button <action> | read memory | power profile cooling|max-power | "
                       "gpu integrated|hybrid|nvidia | gpu mux dgpu|hybrid", file=sys.stderr)
                 return 2
     except Fail as err:

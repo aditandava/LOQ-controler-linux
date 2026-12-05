@@ -46,4 +46,15 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/loq-center-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">gpu</annotate>
   </action>
+  <action id="dev.loqcenter.lid">
+    <description>Change what closing the LOQ lid does</description>
+    <message>Authentication is required to change what closing the lid does</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/loq-center-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">lid</annotate>
+  </action>
 </policyconfig>

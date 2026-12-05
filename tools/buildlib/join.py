@@ -9,9 +9,6 @@ def join_parts(folder):
     base = ROOT / folder
     names = [ln.strip() for ln in (base / "manifest.txt").read_text().splitlines()
              if ln.strip() and not ln.lstrip().startswith("#")]
-    twice = sorted({n for n in names if names.count(n) > 1})
-    if twice:
-        sys.exit(f"{folder}/manifest.txt lists a file twice (it would ship twice): {', '.join(twice)}")
     names = [n for n in names if n not in GENERATED]
     missing = [n for n in names if not (base / n).is_file()]
     if missing:

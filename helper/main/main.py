@@ -17,6 +17,9 @@ def main(argv):
             case ["set", "toggle", name, value]:
                 with exclusive():
                     set_toggle(name, value)
+            case ["lid", source, action]:
+                with exclusive():
+                    set_lid(source, action)
             case ["read", "memory"]:
                 read_memory()
             case ["watch", "fans"]:
@@ -38,7 +41,7 @@ def main(argv):
                 with exclusive():
                     switch_gpu(mode)
             case _:
-                print("Usage: set charge|profile|toggle ... | read memory | power profile cooling|max-power | "
+                print("Usage: set charge|profile|toggle ... | lid battery|ac|button <action> | read memory | power profile cooling|max-power | "
                       "gpu integrated|hybrid|nvidia | gpu mux dgpu|hybrid", file=sys.stderr)
                 return 2
     except Fail as err:

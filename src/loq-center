@@ -120,6 +120,29 @@ PPD_NAMES = {"low-power": "power-saver", "balanced": "balanced", "performance": 
 TOGGLE_LABELS = {"fn_lock": "Fn lock", "camera_power": "Camera"}
 
 
+LID_LABELS = {
+    "suspend": "Sleep", "poweroff": "Power off", "hibernate": "Hibernate", "ignore": "Do nothing",
+    "hybrid-sleep": "Hybrid sleep", "suspend-then-hibernate": "Sleep, then hibernate", "sleep": "Sleep (automatic)",
+    "lock": "Lock only", "halt": "Halt", "reboot": "Restart", "kexec": "kexec",
+}  # every value systemd-logind accepts for a lid action
+
+LID_CHOICES = ("suspend", "poweroff", "hibernate", "ignore")  # the buttons; the helper accepts the same four
+
+LID_WHERE = {"battery": "Lid closed, on battery", "ac": "Lid closed, plugged in", "button": "Power button pressed"}
+
+LID_HELP = {
+    "suspend": "Suspend to memory. Wakes when the lid opens.",
+    "poweroff": "Shut down completely. Unsaved work is lost.",
+    "hibernate": "Save to disk and power off. Needs swap and a resume= boot option.",
+    "ignore": "Keep running with the lid closed. Do not carry it in a bag like this.",
+}
+
+LID_PROPS = ("HandleLidSwitch", "HandleLidSwitchExternalPower", "HandleLidSwitchDocked",
+             "HandlePowerKey")  # battery, charger, external screen, power button
+
+LOGIND_BUS = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
+
+LID_SLOW_SECONDS = 30  # how long "can hibernate" and the Hyprland lid rules are remembered
 # Sleep presets in minutes: (label, dim_sec, lock_sec, dpms_sec, suspend_sec)
 IDLE_PRESETS = {
     5:  ("5 min",  120,  180,  240,  300),
@@ -520,6 +543,79 @@ def set_idle(minutes):
     return f"Sleep timer set to {minutes} min (dim {dim_s // 60}m, lock {lock_s // 60}m, sleep {minutes}m)"
 
 
+def has_lid():
+    """True on a laptop: the kernel lists a lid switch (ACPI button or input device)."""
+    if Path("/proc/acpi/button/lid").is_dir():
+        return True
+    return any(read(name) == "Lid Switch" for name in Path("/sys/class/input").glob("input*/name"))
+LID_SLOW = {"at": 0.0, "hibernate": False, "hypr": None}
+
+
+def hyprland_lid_rule():
+    """The Hyprland config file with its own lid or power-button rule (a bind on the Lid Switch or XF86PowerOff), or None."""
+    root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypr"
+    for path in sorted(root.rglob("*.conf"))[:60]:
+        for line in (read(path) or "").splitlines():
+            if re.match(r"\s*bind\w*\s*=.*(switch:|XF86PowerOff)", line):
+                return path.name
+    return None
+
+
+def lid_slow_facts():
+    """Things that rarely change and cost a process or a file scan: looked up again every 30 s."""
+    now = time.monotonic()
+    if now - LID_SLOW["at"] > LID_SLOW_SECONDS:
+        code, out, _ = run(["busctl", "call", *LOGIND_BUS, "CanHibernate"], timeout=3)
+        LID_SLOW.update(at=now, hibernate=code == 0 and re.search(r'"(yes|challenge)"', out) is not None,
+                        hypr=hyprland_lid_rule())
+    return LID_SLOW
+def lid_note(settings, hibernate, hypr):
+    """Short remarks under the lid buttons: what is set, and what to watch out for."""
+    battery, ac, docked, button = settings
+    lines = []
+    for where, value in (("battery", battery), ("ac", ac), ("button", button)):
+        if value not in LID_CHOICES:
+            lines.append(f"{LID_WHERE[where]} is set to {LID_LABELS.get(value, value)}. Set outside LOQ Center; "
+                         "pick a button to replace it.")
+    if "poweroff" in (battery, ac):
+        lines.append("Power off shuts everything down at once: save your work before closing the lid.")
+    if "ignore" in (battery, ac):
+        lines.append("With Do nothing the laptop keeps running shut. In a bag it can get hot.")
+    lines.append(f"With an external screen connected: {LID_LABELS.get(docked, docked)} (systemd's own rule).")
+    if hypr:
+        lines.append(f"Your Hyprland config ({hypr}) has its own lid or power-button rule. It runs as well.")
+    return "\n".join(lines)
+def lid_info():
+    """What closing the lid and pressing the power button do now, from the running systemd-logind. None on a machine without
+    a lid or without logind, so the card stays hidden there."""
+    if not have("busctl") or not has_lid():
+        return None
+    code, out, _ = run(["busctl", "get-property", *LOGIND_BUS, *LID_PROPS], timeout=3)
+    values = re.findall(r'^s "([^"]*)"$', out, re.M)
+    if code != 0 or len(values) != len(LID_PROPS):
+        return None
+    battery, ac, _docked, button = values
+    slow = lid_slow_facts()
+    choices = [c for c in LID_CHOICES
+               if c != "hibernate" or slow["hibernate"] or "hibernate" in (battery, ac, button)]
+    return {
+        "battery": battery if battery in LID_CHOICES else None,
+        "ac": ac if ac in LID_CHOICES else None,
+        "button": button if button in LID_CHOICES else None,
+        "options": [(c, LID_LABELS[c]) for c in choices],
+        "note": lid_note(values, slow["hibernate"], slow["hypr"]),
+    }
+LID_WARNINGS = {
+    "poweroff": ("Power off when the lid closes?",
+                 "The laptop shuts down completely {where}. Anything unsaved in open programs is lost."),
+    "ignore": ("Keep running with the lid closed?",
+               "The laptop stays on with the screen shut {where}. Do not put it in a bag like this: it can overheat."),
+}
+
+
+def set_lid_action(source, action):
+    helper("lid", source, action)
+    return f"{LID_WHERE[source]}: {LID_LABELS[action]}"
 # ------------------------------------------------------------------ performance
 
 def platform_profile_nodes():
@@ -1395,7 +1491,7 @@ def snapshot(meter, watcher=None, gpu=None, detail_keys=None, detail_state=None,
         "cpu_temp": cpu_temperature(), "cpu_use": meter.percent(), "memory": memory_info(),
         "gpu_temp": gpu.reading() if gpu else ("none", None),
         "fans": fan_speeds() or (watcher.speeds() if watcher else []), "battery": battery_info(), "ac": on_ac(), "charge": charge_info(),
-        "profile": profile_info(), "idle": idle_info(),
+        "profile": profile_info(), "idle": idle_info(), "lid": lid_info(),
         "toggles": toggle_info(), "backlight": backlight_info(), "keyboard": keyboard_info(),
         "display": display_info(), "nvidia": nvidia_state(),
     }
@@ -3551,7 +3647,9 @@ def fan_height(width, shortest):
     return max(shortest, min(FAN_MAX_HEIGHT, width))
 
 
-class FanWheelInitMixin:
+class FanWheel:
+    """A fan on the Dashboard. It spins faster and changes colour as the real fan speeds up."""
+
     def __init__(self, ui, size=84, mirror=False):
         self.ui = ui
         self.mirror = mirror
@@ -3589,7 +3687,7 @@ class FanWheelInitMixin:
     def apply_height(self):
         self.area.set_size_request(self.shortest, self.height)
         return False  # once
-class FanWheelSpinMixin:
+
     def set_rpm(self, rpm):
         changed = (rpm is None) != (self.rpm is None)
         self.rpm = rpm
@@ -3629,7 +3727,7 @@ class FanWheelSpinMixin:
         self.angle = (self.angle + min(spin_rate_for(self.level) * full * seconds, gap * 0.45)) % full
         self.streak = (self.streak + min(streak_rate_for(self.level) * full * seconds, 0.5)) % full
         self.flow = (self.flow + min(flow_rate_for(self.level) * seconds, 0.08)) % 1.0
-class FanWheelPaintMixin:
+
     def on_draw(self, area, cr):
         started = time.perf_counter()
         self.baked_for = 0.0
@@ -3675,7 +3773,7 @@ class FanWheelPaintMixin:
         # The speed line follows the real level; the baked layers follow the rounded one
         paint_fan(cr, (self.housing, *self.rotor), width, height, self.angle, self.streak,
                   self.flow, self.level, active, self.mirror)
-class FanWheelCacheMixin:
+
     def layers_stale(self):
         """True when the baked layers are for a clearly different speed. A reading that wobbles
         round the edge between two levels does not count: that would draw layers all the time."""
@@ -3702,8 +3800,6 @@ class FanWheelCacheMixin:
         self.rebuild = None
         self.area.queue_draw()
         return False
-class FanWheel(FanWheelInitMixin, FanWheelSpinMixin, FanWheelPaintMixin, FanWheelCacheMixin):
-    """A fan on the Dashboard. It spins faster and changes colour as the real fan speeds up."""
 # ------------------------------------------------------------ Dashboard meters: shared parts
 # Five animated pictures on the Dashboard cards (CPU temp, CPU load, memory, battery, battery
 # power). These files hold what they share.
@@ -4504,7 +4600,13 @@ def live_values(data):
             "memory": (memory[0] / memory[1] * 100.0) if memory and memory[1] else None,
             "igpu": igpu.get("load"), "dgpu": dgpu.get("load"), "vram": vram.get("pct"),
             "battery": battery.get("capacity"), "watts": battery.get("watts")}
-class MiniSparkSetupMixin:
+# ------------------------------------------------ live graph at the bottom of a Dashboard card
+
+class MiniSpark:
+    """A thin live graph: the line slides along as every new reading arrives, its end eases to
+    the new value and a soft dot pulses on it. A small arrow says whether the reading is
+    going up or down. Still (but correct) when GTK animations are switched off."""
+
     def __init__(self, ui, key):
         self.ui = ui
         self.key = key
@@ -4550,7 +4652,7 @@ class MiniSparkSetupMixin:
     def on_draw(self, area, cr):
         guarded(f"draw {self.kind}", self.paint, area, cr)  # a bug draws nothing; it never raises
         return False
-class MiniSparkMathMixin:
+
     def trend(self):
         """(arrow, change) of the newest reading against ten readings ago, or None."""
         if len(self.values) < 4:
@@ -4569,7 +4671,7 @@ class MiniSparkMathMixin:
         if self.key != "cpu_temp" and low < 0:  # loads, memory and watts do not go below zero
             low = 0.0
         return low, low + span
-class MiniSparkPaintMixin:
+
     def paint(self, area, cr):
         import cairo
         w, h = area.get_allocated_width(), area.get_allocated_height()
@@ -4639,10 +4741,6 @@ class MiniSparkPaintMixin:
             cr.set_source_rgba(*ink, 0.55)
             cr.move_to(2, 10)
             cr.show_text(text)
-class MiniSpark(MiniSparkSetupMixin, MiniSparkMathMixin, MiniSparkPaintMixin):
-    """A thin live graph: the line slides along as every new reading arrives, its end eases to
-    the new value and a soft dot pulses on it. A small arrow says whether the reading is
-    going up or down. Still (but correct) when GTK animations are switched off."""
 # ------------------------------------------------------------ slim animated scrollbar
 # Replaces the classic scrollbar on every tab. The page scrolls as before (wheel, touchpad,
 # keys, Tab focus); this draws a thin thumb on the right that fades in while you scroll,
@@ -5016,7 +5114,6 @@ class WidgetsMixin:
 
 REPO_URL = "https://github.com/aditandava/LOQ-controler-linux"
 
-
 # The three sections of the O in icon/loq-center.svg, drawn without its rounded background:
 # (start angle, end angle in degrees, gradient start colour, gradient end colour).
 LOGO_ARCS = (
@@ -5024,16 +5121,14 @@ LOGO_ARCS = (
     (37.5, 142.5, (0xf3, 0xcf, 0xcb), (0xeb, 0xbc, 0xba)),
     (157.5, 262.5, (0xa4, 0x7b, 0xe0), (0x7f, 0x5c, 0xc4)),
 )
-
-
 LOGO_CORE = (0xc7, 0x9b, 0xf0)
-
-
 LOGO_RING = (0x1e, 0x1e, 0x2e)
 
 
 LOGO_BROWSERS = ("firefox", "zen-browser", "librewolf", "floorp", "brave", "google-chrome-stable",
                  "chromium", "vivaldi", "microsoft-edge-stable", "qutebrowser")
+
+
 def page_commands():
     """The ways to open the project page, best first: the desktop's own opener, then $BROWSER,
     then any browser found on the machine."""
@@ -5065,6 +5160,8 @@ def run_page_commands(commands):
         except subprocess.TimeoutExpired:
             return True  # still running: the browser took the page and stays open
     return False
+
+
 def logo_rgb(colour):
     return tuple(part / 255 for part in colour)
 
@@ -5111,7 +5208,12 @@ def draw_logo(cr, size, alpha=1.0):
     cr.pop_group_to_source()
     cr.paint_with_alpha(alpha)
     cr.restore()
-class LogoDrawMixin:
+
+
+class LogoButton:
+    """The LOQ mark beside the window title. The tooltip gives the version and a click opens
+    the project page on GitHub."""
+
     def __init__(self, ui, size=26):
         self.ui = ui
         self.size = size
@@ -5140,7 +5242,7 @@ class LogoDrawMixin:
         cursor = self.ui.Gdk.Cursor.new_from_name(display, "pointer")
         if cursor is not None:
             area.get_window().set_cursor(cursor)
-class LogoPointerMixin:
+
     def set_hover(self, on):
         self.hover = on
         self.area.queue_draw()
@@ -5150,7 +5252,7 @@ class LogoPointerMixin:
         if event.button == 1:
             self.open_page()
         return True
-class LogoOpenMixin:
+
     def open_page(self):
         commands = page_commands()
 
@@ -5171,9 +5273,6 @@ class LogoOpenMixin:
         ui.Gtk.Clipboard.get(ui.Gdk.SELECTION_CLIPBOARD).set_text(REPO_URL, -1)
         ui.status.set_text(f"No browser found. Address copied: {REPO_URL}")
         return False
-class LogoButton(LogoDrawMixin, LogoPointerMixin, LogoOpenMixin):
-    """The LOQ mark beside the window title. The tooltip gives the version and a click opens
-    the project page on GitHub."""
 class ChromeMixin:
     """Window frame: title row, tab bar, status line."""
 
@@ -5294,7 +5393,9 @@ class ActionsMixin:
         return answer == self.Gtk.ResponseType.OK
 
 
-class ThemeLoadMixin:
+class ThemeMixin:
+    """Loading the CSS and the per-tab wallpaper, and following HyDE as it changes them."""
+
     # ---- window
     def load_theme(self):
         """Reloads the style when the colours, the background choice or the wallpaper change.
@@ -5342,7 +5443,7 @@ class ThemeLoadMixin:
             context.remove_class(f"scene-{name}")
         if getattr(self, "scenes_on", False):
             context.add_class(scene_class(self.stack.get_visible_child_name()))
-class ThemeWatchMixin:
+
     # ---- following HyDE
     def on_theme_change(self, callback):
         """Plugins call this to hear at once about a new theme or a changed settings file."""
@@ -5381,8 +5482,8 @@ class ThemeWatchMixin:
         self.load_theme()
         self.notify_theme()
         return False
-class ThemeMixin(ThemeLoadMixin, ThemeWatchMixin):
-    """Loading the CSS and the per-tab wallpaper, and following HyDE as it changes them."""
+
+
 class EventsMixin:
     """Window key and close handlers."""
 
@@ -5399,7 +5500,11 @@ class EventsMixin:
         return False
 
 
-class SparklineSetupMixin:
+# -------------------------------------------------- Dashboard sub-windows: Cairo sparkline
+
+class SparklineWidget:
+    """Rolling line-and-area chart drawn in Cairo using the card's MeterArt colour."""
+
     def __init__(self, ui, color, fixed_range=None, unit=""):
         self.ui = ui
         self.color = color
@@ -5442,7 +5547,7 @@ class SparklineSetupMixin:
         self._draw_guides(cr, w, pad_x, pad_y, h - 2 * pad_y, (ir, ig, ib))
         self._draw_curve(cr, pts, h - pad_y)
         self._draw_bounds_text(cr, w, pad_x, h, lo, hi, (ir, ig, ib))
-class SparklineMathMixin:
+
     def _bounds(self):
         if self.fixed_range:
             lo, hi = self.fixed_range
@@ -5469,7 +5574,7 @@ class SparklineMathMixin:
             cr.line_to(w - px, y)
             cr.stroke()
         cr.set_dash([])
-class SparklineCurveMixin:
+
     def _draw_curve(self, cr, pts, base_y):
         import cairo
         r, g, b = self.color
@@ -5509,8 +5614,6 @@ class SparklineCurveMixin:
         cr.show_text(f"{hi:.0f}{self.unit}")
         cr.move_to(px + 2, h - 5)
         cr.show_text(f"{lo:.0f}{self.unit}")
-class SparklineWidget(SparklineSetupMixin, SparklineMathMixin, SparklineCurveMixin):
-    """Rolling line-and-area chart drawn in Cairo using the card's MeterArt colour."""
 # -------------------------------------------------- Dashboard sub-windows: per-core bars
 
 class CoreBarsWidget:
@@ -5584,6 +5687,8 @@ SUBWINDOW_TITLES = {
     "battery": "Battery",
     "watts": "Battery Power",
 }
+
+
 def subwin_color(key, value=None):
     if key == "cpu_temp":
         return meter_ramp(METER_TEMP_STOPS, temp_level(value)) if value is not None else METER_TEMP_STOPS[0][1]
@@ -5607,6 +5712,8 @@ def subwin_summary_text(summary, fmt="{:.0f}", unit=""):
         return "Min —  ·  Avg —  ·  Max —"
     _, lo, avg, hi = summary
     return f"Min {fmt.format(lo)}{unit}  ·  Avg {fmt.format(avg)}{unit}  ·  Max {fmt.format(hi)}{unit}"
+
+
 def subwin_fill_grid(ui, grid, rows):
     for child in grid.get_children():
         grid.remove(child)
@@ -5625,6 +5732,8 @@ def subwin_fill_grid(ui, grid, rows):
         grid.attach(name, 0, line, 1, 1)
         grid.attach(val, 1, line, 1, 1)
     grid.show_all()
+
+
 class WrapChoice:
     """Grid-wrapped row of choice buttons (max 3 per row) for narrow sub-windows."""
 
@@ -5837,7 +5946,11 @@ class SubMemoryMixin:
         modules = self.sys_extra.get("modules")
         if modules:
             view["hw_note"].set_text("\n".join(f"{k.strip()}: {v}" for k, v in modules[1]))
+# -------------------------------------------------- Dashboard sub-windows: iGPU, dGPU, VRAM
+
 _GPU_MODE_WORDS = {"igpu": "Integrated", "hybrid": "Hybrid", "dgpu": "dGPU only"}
+
+
 def _fmt_mhz(val):
     return "n/a" if val is None else f"{val:.0f} MHz"
 
@@ -5846,7 +5959,11 @@ def _fmt_mib(mib):
     if mib is None:
         return "n/a"
     return f"{mib / 1024:.2f} GiB" if mib >= 1024 else f"{mib:.0f} MiB"
-class SubGpuBuildMixin:
+
+
+class SubGpuMixin:
+    """iGPU, dGPU, and VRAM sub-window builders and live updaters."""
+
     def _build_gpu_subwin(self, body, key, clock_title, detail_title, with_procs=False):
         hero = self.subwin_hero_card(body, key, (0, 100), "%")
         clk_card = self.card(body, clock_title)
@@ -5883,7 +6000,7 @@ class SubGpuBuildMixin:
 
     def build_sub_vram(self, body):
         return self._build_gpu_subwin(body, "vram", "Memory clock speed", "VRAM & clock details", with_procs=True)
-class SubGpuCardsMixin:
+
     def _update_clock_card(self, view, key, clk_key, clk_cur, clk_max, state, history):
         color = subwin_color(key)
         if state == "sleep":
@@ -5917,7 +6034,7 @@ class SubGpuCardsMixin:
             else:
                 rows = [(f"{p['name']} (PID {p['pid']} · {p['kind']})", _fmt_mib(p["mib"])) for p in procs]
         subwin_fill_grid(self, view["procs_grid"], rows)
-class SubGpuComputeMixin:
+
     def _update_gpu_compute(self, view, key, info, mode, history):
         state = info.get("state") if info else "off"
         load = info.get("load") if info else None
@@ -5988,7 +6105,7 @@ class SubGpuComputeMixin:
                     rows.append(("VRAM", f"{_fmt_mib(info['vram_used'])} / {_fmt_mib(info['vram_total'])}"))
         subwin_fill_grid(self, view["info_grid"], rows)
         self._update_gpu_procs(view, info, state)
-class SubGpuUpdateMixin:
+
     def update_sub_igpu(self, view, data, history):
         gpus = data.get("gpus") or {}
         self._update_gpu_compute(view, "igpu", gpus.get("igpu"), gpus.get("mode"), history)
@@ -5996,7 +6113,7 @@ class SubGpuUpdateMixin:
     def update_sub_dgpu(self, view, data, history):
         gpus = data.get("gpus") or {}
         self._update_gpu_compute(view, "dgpu", gpus.get("dgpu"), gpus.get("mode"), history)
-class SubGpuVramMixin:
+
     def update_sub_vram(self, view, data, history):
         gpus = data.get("gpus") or {}
         vram = gpus.get("vram")
@@ -6050,8 +6167,82 @@ class SubGpuVramMixin:
                     rows.append(("Core clock", c_line))
         subwin_fill_grid(self, view["info_grid"], rows)
         self._update_gpu_procs(view, vram, state)
-class SubGpuMixin(SubGpuBuildMixin, SubGpuCardsMixin, SubGpuComputeMixin, SubGpuUpdateMixin, SubGpuVramMixin):
-    """iGPU, dGPU, and VRAM sub-window builders and live updaters."""
+# -------------------------------------------------- Dashboard sub-window: battery
+
+class SubBatteryMixin:
+    """Battery sub-window builder and live updater."""
+
+    def build_sub_battery(self, body):
+        hero = self.subwin_hero_card(body, "battery", (0, 100), "%")
+        info_card = self.card(body, "Health & hardware")
+        info_grid = self.subwin_grid(info_card)
+        charge_card = self.card(body, "Battery charging")
+        charge_row = Choice(self, lambda v: self.act(lambda: set_charge(v)))
+        self.add(charge_card, charge_row.box)
+        charge_note = self.add(charge_card, self.label("", "muted"))
+        idle_card = self.card(body, "Sleep & idle timer (hypridle)")
+        idle_row = Choice(self, lambda v: self.act(lambda: set_idle(v)))
+        self.add(idle_card, idle_row.box)
+        idle_note = self.add(idle_card, self.label("", "muted"))
+        return {
+            **hero,
+            "info_grid": info_grid,
+            "charge_card": charge_card,
+            "charge_row": charge_row,
+            "charge_note": charge_note,
+            "idle_card": idle_card,
+            "idle_row": idle_row,
+            "idle_note": idle_note,
+        }
+
+    def update_sub_battery(self, view, data, history):
+        bat = data.get("battery")
+        cap = bat.get("capacity") if bat else None
+        view["value"].set_text("n/a" if cap is None else f"{cap}%")
+        view["pill"].set_text(battery_words(bat) if bat else "No battery")
+        view["summary"].set_text(subwin_summary_text(history.summary("battery"), "{:.0f}", "%"))
+        view["spark"].set_series(history.series("battery"), subwin_color("battery", cap))
+
+        detail = (data.get("details") or {}).get("battery")
+        rows = []
+        if bat:
+            rows.append(("Status", bat["status"]))
+            if bat["status"] == "Charging":
+                approx = "~" if bat.get("stop_approx") else ""
+                rows.append(("Charge limit", f"{approx}{bat['stop']}%"))
+            if bat.get("health") is not None:
+                rows.append(("Battery health", f"{bat['health']:.1f}%"))
+            if bat.get("cycles") is not None:
+                rows.append(("Charge cycles", str(bat["cycles"])))
+        if detail:
+            if detail.get("energy_now") is not None:
+                rows.append(("Current energy", f"{detail['energy_now']:.1f} Wh"))
+            if detail.get("energy_full") is not None and detail.get("energy_design") is not None:
+                rows.append(("Full / design capacity",
+                             f"{detail['energy_full']:.1f} / {detail['energy_design']:.1f} Wh"))
+            if detail.get("voltage") is not None:
+                rows.append(("Voltage", f"{detail['voltage']:.2f} V"))
+            if detail.get("temp") is not None:
+                rows.append(("Battery temperature", f"{detail['temp']:.1f} °C"))
+            hw_name = " ".join(p for p in (detail.get("manufacturer"), detail.get("model"),
+                                          detail.get("technology")) if p)
+            if hw_name:
+                rows.append(("Hardware", hw_name))
+        subwin_fill_grid(self, view["info_grid"], rows)
+
+        charge = data.get("charge")
+        if charge:
+            view["charge_row"].update([(c, CHARGE_LABELS[c]) for c in charge["options"]], charge["active"])
+            view["charge_note"].set_text(charge_note(charge, bat, data.get("ac")))
+        else:
+            view["charge_row"].update([], None)
+            view["charge_note"].set_text("Not available. Check that ideapad_laptop is loaded.")
+
+        idle = data.get("idle")
+        self.visible(view["idle_card"], idle is not None)
+        if idle:
+            view["idle_row"].update([(k, v[0]) for k, v in IDLE_PRESETS.items()], idle["active"])
+            view["idle_note"].set_text(idle["note"])
 # -------------------------------------------------- Dashboard sub-window: battery
 
 class SubBatteryMixin:
@@ -6195,7 +6386,11 @@ class SubPowerMixin:
         unplugged = data.get("ac") is False
         preset_opts = [(k, p[0]) for k, p in PRESETS.items() if not (unplugged and k == "boost")]
         view["preset_row"].update(preset_opts, None)
-class SubWindowsLayoutMixin:
+# -------------------------------------------------- Dashboard sub-windows: manager
+
+class SubWindowsMixin(SubCpuTempMixin, SubCpuLoadMixin, SubMemoryMixin, SubGpuMixin, SubBatteryMixin, SubPowerMixin):
+    """Opens, closes, pins and updates clickable Dashboard detail sub-windows."""
+
     SUBWIN_BUILDERS = {
         "cpu_temp": ("build_sub_cpu_temp", "update_sub_cpu_temp"),
         "cpu_use": ("build_sub_cpu_load", "update_sub_cpu_load"),
@@ -6227,7 +6422,7 @@ class SubWindowsLayoutMixin:
         grid.set_row_spacing(6)
         self.add(parent, grid)
         return grid
-class SubWindowsOpenMixin:
+
     def open_subwindow(self, key):
         if key not in self.SUBWIN_BUILDERS:
             return
@@ -6284,7 +6479,7 @@ class SubWindowsOpenMixin:
         if self.last_data is not None:
             self.update_subwindow(key, self.last_data)
         self.refresh()
-class SubWindowsUpdateMixin:
+
     def update_subwindow(self, key, data):
         view = self.subwindows.get(key)
         if not view:
@@ -6295,8 +6490,6 @@ class SubWindowsUpdateMixin:
     def update_subwindows(self, data):
         for key in list(self.subwindows):
             self.update_subwindow(key, data)
-class SubWindowsMixin(SubCpuTempMixin, SubCpuLoadMixin, SubMemoryMixin, SubGpuMixin, SubBatteryMixin, SubPowerMixin, SubWindowsLayoutMixin, SubWindowsOpenMixin, SubWindowsUpdateMixin):
-    """Opens, closes, pins and updates clickable Dashboard detail sub-windows."""
 # ---------------------------------------------- a Dashboard number that counts to its new value
 
 class LiveNumber:
@@ -6405,7 +6598,9 @@ class LiveDashboardMixin:
             box = self.dash_boxes[key]
             self.flag(box, "card-warm", level == 1)
             self.flag(box, "card-hot", level == 2)
-class DashboardBuildMixin:
+class DashboardMixin:
+    """Dashboard tab (stats, fans, presets)."""
+
     METER_KINDS = {"cpu_temp": "temp", "cpu_use": "load", "memory": "memory",
                    "igpu": "igpu", "dgpu": "dgpu", "vram": "vram",
                    "battery": "battery", "watts": "power"}  # card -> animated picture
@@ -6446,7 +6641,7 @@ class DashboardBuildMixin:
             row.pack_start(button, True, True, 0)
             self.preset_buttons[key] = button
         self.add(card, row)
-class DashboardLayoutMixin:
+
     def apply_gpu_layout(self, mode):
         """Shows only the active GPU cards (iGPU / Hybrid / dGPU) in an uneven, compact grid."""
         if mode not in ("igpu", "hybrid", "dgpu"):
@@ -6501,7 +6696,7 @@ class DashboardLayoutMixin:
         event_box.connect("leave-notify-event", lambda *_: self.flag(box, "card-hover", False) or False)
         event_box.connect("button-press-event", on_press)
         return event_box
-class DashboardCardMixin:
+
     def build_meter_card(self, box, key, title):
         """A card with its title and status pill on top, the animated picture and the number."""
         Align = self.Gtk.Align
@@ -6541,8 +6736,6 @@ class DashboardCardMixin:
             box.pack_start(body, True, True, 0)
             self.adapt_on_resize(body, overlay, spark)
         self.stats[key] = (value, art, pill)
-class DashboardMixin(DashboardBuildMixin, DashboardLayoutMixin, DashboardCardMixin):
-    """Dashboard tab (stats, fans, presets)."""
 class FanCardMixin:
     """Dashboard fan box: CPU fan on the left, temperatures in the middle, GPU fan on the right."""
 
@@ -6578,7 +6771,7 @@ class FanCardMixin:
 
 
 class PowerMixin:
-    """Power tab (performance mode, charging, sleep timer)."""
+    """Power tab (performance mode, charging, sleep timer, lid)."""
 
     def build_power(self):
         page = self.page("power", "Power")
@@ -6594,10 +6787,27 @@ class PowerMixin:
         self.idle_row = Choice(self, lambda v: self.act(lambda: set_idle(v)))
         self.add(self.idle_card, self.idle_row.box)
         self.idle_note = self.add(self.idle_card, self.label("", "muted"))
+        self.lid_card = self.card(page, "Lid and power button")
+        self.lid_rows = {}
+        for source, where in LID_WHERE.items():
+            self.add(self.lid_card, self.label(where, "caption"))
+            self.lid_rows[source] = Choice(self, lambda v, s=source: self.ask_lid(s, v))
+            self.add(self.lid_card, self.lid_rows[source].box)
+        self.lid_note = self.add(self.lid_card, self.label("", "muted"))
         card = self.card(page, "Battery health")
         self.health = self.add(card, self.label("…"))
 
-
+    def ask_lid(self, source, action):
+        """A lid or power-button choice was pressed. Asks first for the choices that can lose work or overheat."""
+        shown = ((self.last_data or {}).get("lid") or {})
+        if self.busy or shown.get(source) == action:
+            return
+        if source != "button" and action in LID_WARNINGS:  # the power button already powers off by default
+            title, body = LID_WARNINGS[action]
+            where = "on battery" if source == "battery" else "while plugged in"
+            if not self.confirm(title, body.format(where=where)):
+                return
+        self.act(lambda: set_lid_action(source, action), "Changing the lid action…")
 class SmartSwitchMixin:
     """Smart Switch tab: layout."""
 
@@ -6874,7 +7084,9 @@ class GraphicsMixin:
         self.background(gpu_stats, done)
 
 
-class GpuAskMixin:
+class GpuModeMixin:
+    """Graphics tab: GPU / MUX mode."""
+
     def ask_gpu(self, mode):
         if self.busy or self.gpu_current is None:
             return
@@ -6952,7 +7164,7 @@ class GpuAskMixin:
                 self.reboot.show_all()
 
         self.act(work, wait, after)
-class GpuRebootMixin:
+
     def ask_reboot(self):
         if self.confirm("Reboot now?", "Unsaved work will be lost."):
             def reboot():
@@ -7000,9 +7212,11 @@ class GpuRebootMixin:
             self.mode_row.update(options, selected_gpu(state))
 
         self.background(graphics_state, done)
-class GpuModeMixin(GpuAskMixin, GpuRebootMixin):
-    """Graphics tab: GPU / MUX mode."""
-class SystemBuildMixin:
+
+
+class SystemMixin:
+    """System tab: what this computer is made of (read from the system, not typed in)."""
+
     def build_system(self):
         page = self.page("system", "System")
         card = self.card(page, "System information")
@@ -7030,11 +7244,6 @@ class SystemBuildMixin:
 
         self.background(system_report, done)
 
-    def copy_report(self):
-        text = report_text(self.sys_all or self.sys_report)
-        self.Gtk.Clipboard.get(self.Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
-        self.say("System report copied")
-class SystemRenderMixin:
     def render_system(self):
         """Draws one card per section. Rows read on request (memory modules, NVIDIA) are added."""
         for child in self.sys_box.get_children():
@@ -7065,7 +7274,7 @@ class SystemRenderMixin:
                 grid.attach(text, 1, line, 1, 1)
             self.add(card, grid)
         self.sys_box.show_all()
-class SystemReadMixin:
+
     def read_memory_modules(self):
         def done(result, error):
             self.set_busy(False)
@@ -7100,12 +7309,19 @@ class SystemReadMixin:
             return
         self.set_busy(True)
         self.background(nvidia_memory, done)
-class SystemMixin(SystemBuildMixin, SystemRenderMixin, SystemReadMixin):
-    """System tab: what this computer is made of (read from the system, not typed in)."""
-class RefreshSpinMixin:
+
+    def copy_report(self):
+        text = report_text(self.sys_all or self.sys_report)
+        self.Gtk.Clipboard.get(self.Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
+        self.say("System report copied")
+
+
+class RefreshMixin:
+    """Periodic refresh. show_data() hands the new data to the show_* mixins."""
+
     # ---- refresh
     PANELS = ("show_stats", "show_live", "show_fans", "show_source", "show_profile", "show_charge", "show_idle",
-              "show_health", "show_screen", "show_light", "show_keyboard", "show_toggles",
+              "show_lid", "show_health", "show_screen", "show_light", "show_keyboard", "show_toggles",
               "show_gpu", "show_auto")
 
     def spin(self):
@@ -7135,7 +7351,7 @@ class RefreshSpinMixin:
         if self.on_dashboard() or self.ticks % 2 == 0:
             guarded("refresh", self.refresh)
         return True  # keeps the timer alive whatever happened
-class RefreshRunMixin:
+
     def on_dashboard(self):
         try:
             return self.stack.get_visible_child_name() == "dashboard" and self.window.is_visible()
@@ -7171,7 +7387,7 @@ class RefreshRunMixin:
                              detail_keys=keys, detail_state=detail_state,
                              gpu_monitor=getattr(self, "gpu_monitor", None)),
             done)
-class RefreshShowMixin:
+
     def stat(self, key, number, unit="", level=None, charging=False, pill=None):
         """Sets one Dashboard card: the number (with a small unit), the picture and the pill.
 
@@ -7194,9 +7410,11 @@ class RefreshShowMixin:
             guarded(name, getattr(self, name), data)
         if hasattr(self, "update_subwindows"):
             guarded("update_subwindows", self.update_subwindows, data)
-class RefreshMixin(RefreshSpinMixin, RefreshRunMixin, RefreshShowMixin):
-    """Periodic refresh. show_data() hands the new data to the show_* mixins."""
-class ShowStatsMixin:
+
+
+class ShowDashboardMixin:
+    """Fills the dashboard and the title row."""
+
     def show_stats(self, data):
         temp, use, memory, battery = (data[k] for k in ("cpu_temp", "cpu_use", "memory", "battery"))
         history = getattr(self, "metric_history", None)
@@ -7228,12 +7446,6 @@ class ShowStatsMixin:
                   charging=status == "Charging", pill=status or "No reading")
         self.show_gpu_cards(data.get("gpus"), history)
 
-    def show_source(self, data):
-        battery = data["battery"]
-        source = {True: "On charger", False: "On battery", None: "Power source unknown"}[data["ac"]]
-        status = f" · {battery['status']}" if battery else ""
-        self.subtitle.set_text(source + status)
-class ShowGpuCardsMixin:
     def show_gpu_cards(self, gpus, history):
         if not gpus:
             return
@@ -7279,8 +7491,14 @@ class ShowGpuCardsMixin:
                 pill = (f"{used / 1024:.1f} / {total / 1024:.1f} GiB"
                         if total >= 1024 else f"{used:.0f} / {total:.0f} MiB")
                 self.stat("vram", f"{pct:.0f}", "%", pct / 100.0, pill=pill)
-class ShowDashboardMixin(ShowStatsMixin, ShowGpuCardsMixin):
-    """Fills the dashboard and the title row."""
+
+    def show_source(self, data):
+        battery = data["battery"]
+        source = {True: "On charger", False: "On battery", None: "Power source unknown"}[data["ac"]]
+        status = f" · {battery['status']}" if battery else ""
+        self.subtitle.set_text(source + status)
+
+
 class ShowFansMixin:
     """Fills the Dashboard fan box."""
 
@@ -7349,6 +7567,14 @@ class ShowPowerMixin:
         if idle:
             self.idle_row.update([(k, v[0]) for k, v in IDLE_PRESETS.items()], idle["active"])
             self.idle_note.set_text(idle["note"])
+
+    def show_lid(self, data):
+        lid = data.get("lid")
+        self.visible(self.lid_card, lid is not None)
+        if lid:
+            for source, row in self.lid_rows.items():
+                row.update(lid["options"], lid[source], LID_HELP)
+            self.lid_note.set_text(lid["note"])
 
     def show_health(self, data):
         battery = data["battery"]

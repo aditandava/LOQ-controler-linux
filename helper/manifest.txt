@@ -5,6 +5,7 @@ base/constants/sys.py
 base/constants/mux_pending.py
 base/constants/igpu_trying.py
 base/constants/ppd_names.py
+base/constants/lid.py
 base/core/fail.py
 base/core/safe_read.py
 hardware/profile_nodes/ideapad.py
@@ -21,6 +22,14 @@ fans/control/full_speed_get.py
 fans/control/watch_fans.py
 fans/control/set_fans_full.py
 power_limits.py
+lid/logind_tool.py
+lid/lid_read.py
+lid/can_hibernate.py
+lid/write_lid_file.py
+lid/restore_lid_file.py
+lid/reload_logind.py
+lid/lid_overrides.py
+lid/set_lid.py
 cooling/collect.py
 cooling/state.py
 cooling/restore.py

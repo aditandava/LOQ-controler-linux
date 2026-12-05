@@ -9,6 +9,7 @@ DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 BIN="$HOME/.local/bin"
 HELPER=/usr/local/libexec/loq-center-helper
 POLICY=/usr/share/polkit-1/actions/dev.loqcenter.policy
+LID_DROPIN=/etc/systemd/logind.conf.d/90-loq-center-lid.conf
 IGPU_SERVICE=/etc/systemd/system/loq-center-igpu.service
 DCOL="$CONFIG/hyde/wallbash/always/loq-center.dcol"
 DESKTOP="$DATA/applications/loq-center.desktop"
