@@ -22,7 +22,7 @@ The options you see depend on what your laptop and installed tools support.
 
 - **Performance:** Quiet, Balanced, Performance, Max power, Cooling, Ultra saver
 - **Charging:** Battery care, Full charge, Rapid charge
-- **NVIDIA overclock:** GPU clock offset up to +200 MHz and memory offset up to +400 MHz, kept inside what the driver allows. Needs the NVIDIA driver 555 or newer. Resets at reboot; there is no CPU overclock (Linux cannot set it safely, and the Windows toolkit does not offer one either)
+- **NVIDIA offset to overclock:** GPU clock offset up to +200 MHz and memory offset up to +400 MHz, kept inside what the driver allows. Needs the NVIDIA driver 555 or newer. Resets at reboot; there is no CPU overclock (Linux cannot set it safely, and the Windows toolkit does not offer one either)
 - **Sleep timer:** 5, 10 or 30 minutes, or Never (uses `hypridle`)
 - **Lid and power button:** Sleep, Power off, Hibernate (when your system can) or Do nothing, for closing the lid (set separately on battery and on the charger) and for pressing the power button (uses `systemd-logind`)
 

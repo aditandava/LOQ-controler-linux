@@ -44,13 +44,13 @@ All 332 unit tests run without failures, though firmware-specific hardware paths
 
 | Folder | Files | Bytes | Lines | Holds |
 | --- | --- | --- | --- | --- |
-| `src/` | 4 | 485,157 | 9,611 | Built files the installer installs |
-| `app/` | 232 | 341,062 | 8,081 | The window and its logic (small parts) |
+| `src/` | 4 | 485,167 | 9,611 | Built files the installer installs |
+| `app/` | 232 | 341,072 | 8,081 | The window and its logic (small parts) |
 | `tests/` | 48 | 200,471 | 4,498 | Automated tests |
-| (top level) | 6 | 117,879 | 2,766 | README, licence, installers, Makefile |
+| (top level) | 6 | 117,889 | 2,766 | README, licence, installers, Makefile |
 | `plugins/` | 49 | 100,355 | 2,694 | RGB keyboard plugin |
 | `assets/` | 8 | 86,392 | 267 | Wallpapers, permissions, theme template |
-| `docs/` | 2 | 74,701 | 900 | Architecture notes and this file guide |
+| `docs/` | 2 | 74,742 | 900 | Architecture notes and this file guide |
 | `helper/` | 69 | 63,508 | 1,638 | Root helper (small parts) |
 | `installer/` | 24 | 20,279 | 506 | Installer parts (small parts) |
 | `tools/` | 7 | 6,004 | 155 | Build and check scripts |
@@ -62,7 +62,7 @@ These are generated from the part files, so edit the parts, not these.
 
 | File | Bytes | Lines | Built from |
 | --- | --- | --- | --- |
-| `src/loq-center` | 418,118 | 7933 | `app/` plus the wallpapers |
+| `src/loq-center` | 418,128 | 7933 | `app/` plus the wallpapers |
 | `src/loq-center-helper` | 61,687 | 1568 | `helper/` |
 | `src/dev.loqcenter.policy` | 4,518 | 93 | Copy of the file in `assets/` |
 | `src/loq-center.dcol` | 834 | 17 | Copy of the file in `assets/` |
@@ -256,7 +256,7 @@ These are generated from the part files, so edit the parts, not these.
 | `ui/window/tabs/display/brightness.py` | 21 | 569 | Display tab: brightness slider |
 | `ui/window/tabs/graphics/sensors.py` | 37 | 1,661 | Graphics tab: layout and NVIDIA sensors |
 | `ui/window/tabs/graphics/mode.py` | 130 | 7,286 | Graphics tab: GPU / MUX mode |
-| `ui/window/tabs/graphics/overclock.py` | 73 | 3,259 | Graphics tab: overclock card (read, pick, apply, back to stock) |
+| `ui/window/tabs/graphics/overclock.py` | 73 | 3,269 | Graphics tab: "NVIDIA offset to overclock" card (read, pick, apply, back to stock) |
 | `ui/window/tabs/system.py` | 102 | 4,071 | System tab: what this computer is made of (read from the system, not typed in) |
 | `ui/window/refresh/loop.py` | 96 | 4,206 | Periodic refresh. show_data() hands the new data to the show_* mixins and sub-windows |
 | `ui/window/refresh/dashboard.py` | 87 | 4,530 | Fills the dashboard, updates rolling metric history and the title row |
@@ -555,17 +555,17 @@ These 68 files test, build and describe the app. Sizes are in bytes.
 
 | File | Bytes | What it does |
 | --- | --- | --- |
-| `README.md` | 9,553 | Features, install, Secure Boot MOK guide and troubleshooting |
+| `README.md` | 9,563 | Features, install, Secure Boot MOK guide and troubleshooting |
 | `LICENSE` | 35,150 | Licence text |
 | `Makefile` | 467 | Short commands: build, check, test, run, status |
 | `.gitignore` | 19 | Keeps Python cache files out of Git |
 | `loq_controller_install.sh` | 19,761 | Install, update and uninstall the app |
 | `loq_rgb.sh` | 52,929 | Install or remove the RGB tab |
-| `src/loq-center` | 418,118 | The built app |
+| `src/loq-center` | 418,128 | The built app |
 | `src/loq-center-helper` | 61,687 | The built root helper |
 | `src/dev.loqcenter.policy` | 4,518 | Permission rules to install |
 | `src/loq-center.dcol` | 834 | HyDE colour template to install |
-| `docs/ARCHITECTURE.md` | 21,557 | Where each part lives and how to edit it |
+| `docs/ARCHITECTURE.md` | 21,577 | Where each part lives and how to edit it |
 | `icon/loq-center.svg` | 1,790 | App icon |
 
 ### assets/ and tools/

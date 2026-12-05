@@ -129,8 +129,8 @@ filled once, so a frame costs about 110 fills at most. Both pictures keep to `ME
 holds them still when GTK animations are off. To change the look, edit the draw files; the unit tests in
 `tests/test_gpu_meter_drawing.py` check the colours, the light-up order and that every state draws.
 
-### NVIDIA overclock (Graphics tab)
-The card "NVIDIA overclock" sets the GPU and memory clock offsets through NVIDIA's NVML library, the same driver
+### NVIDIA offset to overclock (Graphics tab)
+The card "NVIDIA offset to overclock" sets the GPU and memory clock offsets through NVIDIA's NVML library, the same driver
 interface other Linux tuning tools use. It is not a BIOS setting and it does not touch the BIOS. CPU overclocking is not
 offered: Linux has no safe, supported way to do it on this laptop.
 - **Reading** (`oc-read`, helper action, no password): offsets, the range the driver allows and persistence mode, as JSON.

@@ -7287,7 +7287,7 @@ class OverclockMixin:
     """Graphics tab: NVIDIA clock offsets. Read on request, applied after a warning."""
 
     def build_overclock(self, page):
-        card = self.card(page, "NVIDIA overclock")
+        card = self.card(page, "NVIDIA offset to overclock")
         self.oc_info, self.oc_pick = None, {}
         self.oc_label = self.add(card, self.label("Offsets are read only on request, so the GPU can sleep.", "muted"))
         self.add(card, self.button("Read GPU clocks", self.read_oc))
