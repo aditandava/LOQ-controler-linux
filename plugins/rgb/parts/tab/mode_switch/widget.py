@@ -20,7 +20,7 @@ class ModeSwitch(ModeSwitchAnimationMixin, ModeSwitchColoursMixin, ModeSwitchInp
         self.area = ui.Gtk.DrawingArea()
         self.area.set_size_request(320, 44)
         self.area.set_can_focus(True)
-        self.area.get_accessible().set_name("HyDE sync mode")
+        self.area.get_accessible().set_name("Wallpaper sync mode")
         mask = ui.Gdk.EventMask
         self.area.add_events(mask.BUTTON_PRESS_MASK | mask.POINTER_MOTION_MASK
                              | mask.LEAVE_NOTIFY_MASK

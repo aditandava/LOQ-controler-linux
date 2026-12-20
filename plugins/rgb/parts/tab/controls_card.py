@@ -1,5 +1,5 @@
 class ControlsCardMixin:
-    """Card 1: HyDE sync mode, effect, brightness, speed."""
+    """Card 1: wallpaper sync mode, effect, brightness, speed."""
 
     def _build_controls(self, page):
         ui = self.ui
@@ -16,7 +16,7 @@ class ControlsCardMixin:
 
         # First in the card, so it stays put while the rows below appear and disappear.
         ctrl_card.pack_start(ui.label(
-            "HyDE Sync: Light and Dark follow your theme and wallpaper.", "muted"), False, False, 0)
+            "Wallpaper Sync: Light and Dark follow your wallpaper and theme.", "muted"), False, False, 0)
         self.mode_switch = ModeSwitch(ui, load_hyde_mode(), self._set_hyde_mode)
         ui.actions.append(self.mode_switch.area)
         ctrl_card.pack_start(self.mode_switch.area, False, False, 0)
@@ -40,6 +40,14 @@ class ControlsCardMixin:
         self.spd_box.pack_start(self.spd_row.box, True, True, 0)
         self.ctrl_sub.pack_start(self.spd_box, True, True, 0)
         ctrl_card.pack_start(self.ctrl_sub, False, False, 0)
+
+        # How often the watcher looks at the wallpaper: only offered without HyDE (see refresh).
+        self.watch_box = ui.Gtk.Box(spacing=8)
+        self.watch_box.pack_start(ui.label("Check wallpaper every", "muted"), False, False, 0)
+        self.watch_row = ui.Choice(ui, self._set_watch_seconds)
+        self.watch_row.update(WATCH_OPTS, load_watch_seconds())
+        self.watch_box.pack_start(self.watch_row.box, True, True, 0)
+        ctrl_card.pack_start(self.watch_box, False, False, 0)
 
         self.mode_note = ui.label("", "muted")
         ctrl_card.pack_start(self.mode_note, False, False, 0)

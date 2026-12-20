@@ -50,6 +50,8 @@ class RefreshUIMixin:
         self.mode_switch.set_mode(mode)
         self.mode_switch.reload_colours()
         self.ui.visible(self.effect_row.box, not synced)
+        self.ui.visible(self.watch_box, synced and not hyde_installed())
+        self.watch_row.update(WATCH_OPTS, load_watch_seconds())
         self.ui.visible(self.prof_card, not synced)
         self.ui.visible(self.zone_card, not synced and effect in ("Static", "Breath"))
         self.ui.visible(self.ctrl_sub, synced or effect != "Off")
@@ -62,7 +64,7 @@ class RefreshUIMixin:
         }
         note = notes.get(effect, "")
         if synced:
-            note = (f"HyDE controls the keyboard in its {mode} colours. "
+            note = (f"Wallpaper sync controls the keyboard in its {mode} colours. "
                     "Pick Off to use effects, zones and profiles.")
         self.mode_note.set_text(note)
         self.ui.visible(self.mode_note, bool(note))

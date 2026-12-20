@@ -224,7 +224,7 @@ Add a keyboard PID in `70-ite-kbd.rules` *and* in `parts/base/constants.py` (`IT
 The rule file's number must stay below 73, because systemd's `73-seat-late.rules` is what turns the
 `uaccess` tag into access for the logged-in user. The installer removes the old `99-` file.
 
-**HyDE sync (Off / Light / Dark):** `assets/loq-center.dcol` sits in HyDE's `wallbash/always/` folder, so HyDE
+**Wallpaper sync (Off / Light / Dark; was "HyDE sync"):** `assets/loq-center.dcol` sits in HyDE's `wallbash/always/` folder, so HyDE
 re-renders it on every theme, wallpaper and mode change. Its first line runs `rgb.py --hyde-sync` after `theme.css`
 is written. The template writes two shades per keyboard zone, `loq_rgb1..4` and `loq_rgb1..4_alt`; Light takes the
 brighter one (`pick_tone` in `colors/`). Dark takes the hue of the deeper one and makes it rich and darker
@@ -233,6 +233,19 @@ Grey themes stay grey. The choice is `hyde_mode` in
 `~/.config/loq-center/rgb.json` (`off`, `light`, `dark`; default `light`; the older `hyde_auto` is still read).
 While synced, the keyboard is Static in those colours (brightness is `hyde_brightness`), the effect, speed,
 zone and profile controls are hidden, and saved profiles are neither used nor changed.
+
+**Any wallpaper tool:** `parts/wallpaper_sync/` finds the current wallpaper (Caelestia state file, swww, hyprpaper,
+swaybg, `$LOQ_WALLPAPER` or `~/.config/loq-center/wallpaper_path`), takes four colours from it and writes `theme.css` with the
+same names HyDE's template writes. `rgb.py --wallpaper-watch` runs it on every change (a systemd user service, or an
+autostart entry without systemd). The check time (`watch_seconds` in `rgb.json`, 1/2/5/10, default 2) is set in the RGB tab and
+hidden when `~/.config/hyde` exists. After a change it waits `HYDE_GRACE_SECONDS`: if HyDE rewrote `theme.css` in that time,
+only the keyboard is updated from HyDE's colours, so HyDE and the watcher never fight.
+
+**Any wallpaper tool:** `parts/wallpaper_sync/` finds the current wallpaper (Caelestia state file, swww, hyprpaper,
+swaybg, `$LOQ_WALLPAPER` or `~/.config/loq-center/wallpaper_path`), takes four colours from it and writes `theme.css` with the
+same names HyDE's template writes. `rgb.py --wallpaper-watch` runs it on every change (a systemd user service, or an
+autostart entry without systemd). After a change it waits `HYDE_GRACE_SECONDS`: if HyDE rewrote `theme.css` in that time,
+only the keyboard is updated from HyDE's colours, so HyDE and the watcher never fight.
 
 The selector lives in `parts/tab/mode_switch/`: `motion/` (sliding pill maths, colour blending), `icons/`,
 `drawing/` (Cairo), `widget.py` (`class ModeSwitch`) and its parts `animate.py`, `colours.py` and `input.py`. It follows the GTK "enable animations" setting.

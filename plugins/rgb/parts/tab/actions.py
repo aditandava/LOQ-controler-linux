@@ -12,6 +12,14 @@ class SettingsMixin:
         self._refresh_ui()
         self._apply()
 
+    def _set_watch_seconds(self, seconds):
+        try:
+            save_state(self.profiles, self.active_slot, watch_seconds=seconds)
+        except OSError as err:
+            self.ui.say(f"Save failed: {err}", True)
+            return
+        self.watch_row.update(WATCH_OPTS, seconds)
+
     def _set_effect(self, name):
         self.current["effect"] = name
         self._refresh_ui()
@@ -37,7 +45,7 @@ class SettingsMixin:
     def _apply(self):
         profile = hyde_profile() if load_hyde_auto() else _copy_profile(self.current)
         if not profile:
-            self.ui.say("HyDE theme colours not found — change wallpaper once in HyDE.", True)
+            self.ui.say("No wallpaper colours found — set a wallpaper first.", True)
             return
         self.ui.act(lambda: send_rgb(profile, self.ui.ActionError), "Applying RGB…")
 

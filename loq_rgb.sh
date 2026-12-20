@@ -44,6 +44,10 @@ fi
 # ------------------------------------------------------------------ uninstall
 if [ "${1:-}" = "--uninstall" ]; then
   say "Removing LOQ RGB plugin and udev rules"
+  systemctl --user disable --now loq-wallpaper-sync.path loq-wallpaper-sync.service >/dev/null 2>&1 || true
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/loq-wallpaper-sync".{service,path}
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/loq-wallpaper-sync.desktop"
+  pkill -u "$(id -u)" -f 'rgb.py --wallpaper-watch' >/dev/null 2>&1 || true
   rm -f "$PLUGIN" "$CONFIG/rgb-enabled"
   rmdir "$PLUGIN_DIR" 2>/dev/null || true
   sudo rm -f "$RULES" "$OLD_RULES"
@@ -149,7 +153,9 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 try:
@@ -217,6 +223,12 @@ RGB_JSON = CONFIG_DIR / "loq-center" / "rgb.json"
 THEME_FILE = CONFIG_DIR / "loq-center" / "theme.css"
 
 
+# How often the wallpaper watcher looks at the desktop: seconds, label. Not used with HyDE,
+# which tells LOQ Center about a change at once.
+WATCH_OPTS = [(1, "1 s"), (2, "2 s"), (5, "5 s"), (10, "10 s")]
+
+
+WATCH_DEFAULT = 2
 RGB_CSS = """
 window.loq button.rgb-zone {
   min-height: 50px;
@@ -313,16 +325,30 @@ def load_hyde_brightness():
         return 2
 
 
-def save_state(profiles, active=0, hyde_mode=None, hyde_brightness=None):
+def load_watch_seconds():
+    """How often (in seconds) the wallpaper watcher looks at the desktop: one of WATCH_OPTS, default 2."""
+    try:
+        value = json.loads(RGB_JSON.read_text()).get("watch_seconds")
+        return value if value in [seconds for seconds, _label in WATCH_OPTS] else WATCH_DEFAULT
+    except (OSError, ValueError, TypeError, AttributeError):
+        return WATCH_DEFAULT
+
+
+def hyde_installed():
+    """True when HyDE is on this system. It reports every change at once, so the check time is not offered."""
+    return (CONFIG_DIR / "hyde").is_dir()
+def save_state(profiles, active=0, hyde_mode=None, hyde_brightness=None, watch_seconds=None):
     if hyde_mode is None:
         hyde_mode = load_hyde_mode()
     if hyde_brightness is None:
         hyde_brightness = load_hyde_brightness()
+    if watch_seconds is None:
+        watch_seconds = load_watch_seconds()
     RGB_JSON.parent.mkdir(parents=True, exist_ok=True)
     part = RGB_JSON.with_suffix(".tmp")  # write beside the file, then swap: never half a file
     part.write_text(json.dumps(
         {"active": active, "hyde_mode": hyde_mode, "hyde_brightness": hyde_brightness,
-         "profiles": profiles}, indent=2))
+         "watch_seconds": watch_seconds, "profiles": profiles}, indent=2))
     part.replace(RGB_JSON)
 
 
@@ -602,11 +628,291 @@ def hyde_profile():
 def hyde_sync_headless():
     """Called by HyDE after every theme / wallpaper / mode change (see assets/loq-center.dcol)."""
     if not load_hyde_auto():
-        return "HyDE auto-sync is off."
+        return "Wallpaper sync is off."
     profile = hyde_profile()
     if not profile:
-        return "HyDE theme colours not found."
+        return "Theme colours not found."
     return send_rgb(profile)
+# ---- Wallpaper sync: for desktops where HyDE is not the one changing the wallpaper
+# (Caelestia, swww, hyprpaper, swaybg ...). HyDE keeps working exactly as before.
+
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+
+# One line with a picture path: lets any other wallpaper tool be followed with a one-line hook.
+WALLPAPER_HINT = CONFIG_DIR / "loq-center" / "wallpaper_path"
+
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+
+
+def _session_env():
+    """hyprctl and swww need the session's variables, which a systemd user service lacks."""
+    env = dict(os.environ)
+    runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    env.setdefault("XDG_RUNTIME_DIR", runtime)
+    if not env.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        try:
+            newest = max((p for p in (Path(runtime) / "hypr").iterdir() if p.is_dir()),
+                         key=lambda p: p.stat().st_mtime)
+            env["HYPRLAND_INSTANCE_SIGNATURE"] = newest.name
+        except (OSError, ValueError):
+            pass
+    if not env.get("WAYLAND_DISPLAY"):
+        try:
+            sockets = sorted(p.name for p in Path(runtime).glob("wayland-*") if not p.name.endswith(".lock"))
+            env["WAYLAND_DISPLAY"] = sockets[0] if sockets else "wayland-1"
+        except OSError:
+            env["WAYLAND_DISPLAY"] = "wayland-1"
+    return env
+
+
+def _tool_text(*cmd):
+    """What a wallpaper tool prints, or "" when it is missing or not running."""
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=2, env=_session_env())
+        return done.stdout if done.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _line_of(path):
+    try:
+        return Path(path).read_text().strip().splitlines()[0].strip()
+    except (OSError, IndexError):
+        return ""
+
+
+def _from_swww():
+    # "DP-1: 1920x1080, scale: 1, currently displaying: image: /path/pic.png"
+    for line in _tool_text("swww", "query").splitlines():
+        m = re.search(r"image:\s*(/.+?)\s*$", line)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _from_hyprpaper():
+    # "DP-1 = /path/pic.png"
+    for line in _tool_text("hyprctl", "hyprpaper", "listactive").splitlines():
+        m = re.search(r"=\s*(/.+?)\s*$", line)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _from_swaybg():
+    m = re.search(r"(?:^|\s)(?:-i|--image)\s+(/\S+)", _tool_text("pgrep", "-a", "swaybg"))
+    return m.group(1) if m else ""
+
+
+def current_wallpaper():
+    """The picture on the desktop now (a Path), or None. The first source that answers wins."""
+    sources = (
+        lambda: os.environ.get("LOQ_WALLPAPER", ""),
+        lambda: _line_of(WALLPAPER_HINT),
+        lambda: _line_of(STATE_DIR / "caelestia" / "wallpaper" / "path.txt"),  # Caelestia
+        _from_swww,
+        _from_hyprpaper,
+        _from_swaybg,
+    )
+    for source in sources:
+        path = Path(source()).expanduser() if source() else None
+        if path and path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES:
+            return path
+    return None
+
+
+def wallpaper_stamp(path):
+    """When this wallpaper was put on the desktop, as well as it can be told."""
+    stamps = []
+    for probe in (path, STATE_DIR / "caelestia" / "wallpaper" / "path.txt", WALLPAPER_HINT):
+        try:
+            stamps.append(Path(probe).stat().st_mtime)
+        except OSError:
+            pass
+    return max(stamps) if stamps else 0.0
+def wallpaper_pixels(path, size=48):
+    """The wallpaper shrunk to about size x size, as a list of (r, g, b). [] when it cannot be read."""
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            image = image.convert("RGB")
+            image.thumbnail((size, size))
+            # getdata() is going away in Pillow 14; its replacement does not exist in older versions
+            return list(getattr(image, "get_flattened_data", image.getdata)())
+    except Exception:
+        pass  # no Pillow, or a picture it cannot open: try GdkPixbuf, which LOQ Center already needs
+    try:
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), size, size, True)
+        data, step = pixbuf.get_pixels(), pixbuf.get_n_channels()
+        row = pixbuf.get_rowstride()
+        return [tuple(data[y * row + x * step: y * row + x * step + 3])
+                for y in range(pixbuf.get_height()) for x in range(pixbuf.get_width())]
+    except Exception:
+        return []
+HUE_BINS = 12
+
+
+def _hex(h, s, v):
+    return "#" + "".join(f"{round(c * 255):02X}" for c in colorsys.hsv_to_rgb(h % 1.0, s, v))
+
+
+def _dominant_colours(pixels, count=4):
+    """The strongest, well-apart colours of the picture as (h, s, v, weight), strongest first.
+
+    Dull and very dark pixels are ignored; a grey picture gives grey colours.
+    """
+    bins = [[0.0, 0.0, 0.0, 0.0] for _ in range(HUE_BINS)]  # weight, h*weight (as x, y: hue is a circle)
+    sat_sum = [0.0] * HUE_BINS
+    val_sum = [0.0] * HUE_BINS
+    total = 0.0
+    for r, g, b in pixels:
+        h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        if s < 0.25 or v < 0.25:
+            continue
+        weight = s * v
+        i = int(h * HUE_BINS) % HUE_BINS
+        bins[i][0] += weight
+        bins[i][1] += weight * math.cos(h * math.tau)
+        bins[i][2] += weight * math.sin(h * math.tau)
+        sat_sum[i] += weight * s
+        val_sum[i] += weight * v
+        total += weight
+    if total < 0.02 * max(len(pixels), 1):  # nearly grey: one grey for every zone
+        grey = sum(max(p) for p in pixels) / (255 * max(len(pixels), 1)) if pixels else 0.5
+        return [(0.0, 0.0, min(max(grey, 0.35), 0.9), 1.0)] * count
+    order = sorted(range(HUE_BINS), key=lambda i: bins[i][0], reverse=True)
+    chosen = []
+    for i in order:
+        if bins[i][0] <= 0.05 * total and chosen:
+            break
+        if all(min((i - j) % HUE_BINS, (j - i) % HUE_BINS) >= 1 for j in chosen):
+            chosen.append(i)
+        if len(chosen) == count:
+            break
+    colours = []
+    for i in chosen:
+        weight = bins[i][0]
+        hue = math.atan2(bins[i][2], bins[i][1]) / math.tau
+        colours.append((hue % 1.0, sat_sum[i] / weight, val_sum[i] / weight, weight))
+    while len(colours) < count:  # a picture of one or two colours: repeat the strongest in turn
+        colours.append(colours[len(colours) % max(len(chosen), 1)])
+    return colours
+
+
+def wallpaper_palette(pixels):
+    """Everything theme.css needs, from the pixels of a wallpaper, or None when there are none."""
+    if not pixels:
+        return None
+    colours = _dominant_colours(pixels)
+    main = colours[0]
+    zones = []
+    for h, s, v, _weight in sorted(colours, key=lambda c: c[0]):  # left to right in hue order
+        grey = s < 0.1
+        bright = _hex(h, 0 if grey else max(s, 0.55), 0.95 if not grey else max(v, 0.6))
+        deep = _hex(h, 0 if grey else max(s, 0.85), 0.55 if not grey else 0.3)
+        zones.append((bright, deep))
+    h, s, _v, _w = main
+    s = 0.0 if s < 0.1 else min(s, 0.45)
+    second = colours[1]
+    return {
+        "loq_bg": _hex(h, s, 0.12), "loq_surface": _hex(h, s, 0.20), "loq_border": _hex(h, s * 0.8, 0.32),
+        "loq_fg": _hex(h, s * 0.15, 0.96), "loq_muted": _hex(h, s * 0.35, 0.75),
+        "loq_accent": _hex(main[0], 0 if main[1] < 0.1 else max(main[1], 0.5), 0.95),
+        "loq_accent2": _hex(second[0], 0 if second[1] < 0.1 else max(second[1], 0.45), 0.92),
+        "loq_on_accent": _hex(h, s, 0.12),
+        "zones": zones,
+    }
+GENERATED_MARK = "/* loq-center: made from the wallpaper */"
+
+
+def wallpaper_theme_text(palette):
+    """theme.css with the same names HyDE's template writes, so the app and the plugin read it unchanged."""
+    lines = [GENERATED_MARK]
+    for name in ("loq_bg", "loq_surface", "loq_border", "loq_fg", "loq_muted",
+                 "loq_accent", "loq_accent2", "loq_on_accent"):
+        lines.append(f"@define-color {name} {palette[name]};")
+    for number, (bright, deep) in enumerate(palette["zones"], 1):
+        lines.append(f"@define-color loq_rgb{number} {bright};")
+    for number, (bright, deep) in enumerate(palette["zones"], 1):
+        lines.append(f"@define-color loq_rgb{number}_alt {deep};")
+    return "\n".join(lines) + "\n"
+
+
+def write_wallpaper_theme(palette):
+    """Writes theme.css in one step (a rename), so the window never reads half a file."""
+    THEME_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = THEME_FILE.with_name(THEME_FILE.name + ".tmp")
+    tmp.write_text(wallpaper_theme_text(palette))
+    os.replace(tmp, THEME_FILE)
+HYDE_GRACE_SECONDS = 4  # how long HyDE gets to write theme.css itself after a wallpaper change
+
+
+def _theme_mtime():
+    try:
+        return THEME_FILE.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def make_theme_from_wallpaper(path=None):
+    """Writes theme.css from the wallpaper. True when it was written."""
+    path = Path(path) if path else current_wallpaper()
+    palette = wallpaper_palette(wallpaper_pixels(path)) if path else None
+    if palette is None:
+        return False
+    write_wallpaper_theme(palette)
+    return True
+
+
+def wallpaper_sync_once(path=None, force=False, changed_at=None):
+    """Colours from the wallpaper -> theme.css -> keyboard. Returns a short message.
+
+    Without `force`, a theme.css that is newer than the wallpaper change is left alone: HyDE (or
+    anything else that owns the theme) already made it, and only the keyboard is updated from it.
+    """
+    if not load_hyde_auto():
+        return "Wallpaper sync is off."
+    path = Path(path) if path else current_wallpaper()
+    if path is None:
+        return "No wallpaper found."
+    since = changed_at if changed_at is not None else wallpaper_stamp(path)
+    if force or _theme_mtime() < since:
+        if not make_theme_from_wallpaper(path):
+            return f"Could not read {path.name}."
+    return hyde_sync_headless()
+
+
+def wallpaper_watch():
+    """Stays running: follows the wallpaper whichever tool changes it. Started by a user service.
+
+    It also acts when the Off / Light / Dark choice changes, so switching sync on needs no new wallpaper.
+    """
+    last_picture = None
+    last_mode = None
+    first = True
+    while True:
+        path = current_wallpaper()
+        picture = (str(path), wallpaper_stamp(path)) if path else None
+        mode = load_hyde_mode()
+        if picture != last_picture or mode != last_mode:
+            new_picture = picture != last_picture
+            last_picture, last_mode = picture, mode
+            if path is not None:
+                changed = time.time()
+                if new_picture and not first:  # HyDE rewrites theme.css a moment after the change: let it
+                    time.sleep(HYDE_GRACE_SECONDS)
+                try:
+                    print(wallpaper_sync_once(path, changed_at=changed if new_picture and not first else None),
+                          flush=True)
+                except RGBError as err:
+                    print(f"Wallpaper sync: {err}", file=sys.stderr, flush=True)
+                except Exception as err:  # one bad picture must not stop the watcher
+                    print(f"Wallpaper sync failed: {err}", file=sys.stderr, flush=True)
+            first = False
+        time.sleep(load_watch_seconds())  # read each round: a change in the tab applies at once
 # ---------------------------------------------------- Off / Light / Dark: motion
 
 MODE_SLIDE_SECONDS = 0.38
@@ -939,7 +1245,7 @@ class ModeSwitch(ModeSwitchAnimationMixin, ModeSwitchColoursMixin, ModeSwitchInp
         self.area = ui.Gtk.DrawingArea()
         self.area.set_size_request(320, 44)
         self.area.set_can_focus(True)
-        self.area.get_accessible().set_name("HyDE sync mode")
+        self.area.get_accessible().set_name("Wallpaper sync mode")
         mask = ui.Gdk.EventMask
         self.area.add_events(mask.BUTTON_PRESS_MASK | mask.POINTER_MOTION_MASK
                              | mask.LEAVE_NOTIFY_MASK
@@ -973,7 +1279,7 @@ class ModeSwitch(ModeSwitchAnimationMixin, ModeSwitchColoursMixin, ModeSwitchInp
 
 
 class ControlsCardMixin:
-    """Card 1: HyDE sync mode, effect, brightness, speed."""
+    """Card 1: wallpaper sync mode, effect, brightness, speed."""
 
     def _build_controls(self, page):
         ui = self.ui
@@ -990,7 +1296,7 @@ class ControlsCardMixin:
 
         # First in the card, so it stays put while the rows below appear and disappear.
         ctrl_card.pack_start(ui.label(
-            "HyDE Sync: Light and Dark follow your theme and wallpaper.", "muted"), False, False, 0)
+            "Wallpaper Sync: Light and Dark follow your wallpaper and theme.", "muted"), False, False, 0)
         self.mode_switch = ModeSwitch(ui, load_hyde_mode(), self._set_hyde_mode)
         ui.actions.append(self.mode_switch.area)
         ctrl_card.pack_start(self.mode_switch.area, False, False, 0)
@@ -1014,6 +1320,14 @@ class ControlsCardMixin:
         self.spd_box.pack_start(self.spd_row.box, True, True, 0)
         self.ctrl_sub.pack_start(self.spd_box, True, True, 0)
         ctrl_card.pack_start(self.ctrl_sub, False, False, 0)
+
+        # How often the watcher looks at the wallpaper: only offered without HyDE (see refresh).
+        self.watch_box = ui.Gtk.Box(spacing=8)
+        self.watch_box.pack_start(ui.label("Check wallpaper every", "muted"), False, False, 0)
+        self.watch_row = ui.Choice(ui, self._set_watch_seconds)
+        self.watch_row.update(WATCH_OPTS, load_watch_seconds())
+        self.watch_box.pack_start(self.watch_row.box, True, True, 0)
+        ctrl_card.pack_start(self.watch_box, False, False, 0)
 
         self.mode_note = ui.label("", "muted")
         ctrl_card.pack_start(self.mode_note, False, False, 0)
@@ -1065,7 +1379,7 @@ class ZonesCardMixin:
         act_row = ui.Gtk.Box(spacing=8)
         act_row.set_homogeneous(True)
         act_row.pack_start(ui.button("Set All Zones", self._set_all), True, True, 0)
-        act_row.pack_start(ui.button("HyDE Sync", self._hyde_sync), True, True, 0)
+        act_row.pack_start(ui.button("Wallpaper Sync", self._hyde_sync), True, True, 0)
         act_row.pack_start(ui.button("Apply", self._apply), True, True, 0)
         self.zone_card.pack_start(act_row, False, False, 0)
         ui.add(page, self.zone_card)
@@ -1108,9 +1422,9 @@ class ZonesCardMixin:
             self._apply()
 
     def _hyde_sync(self):
-        colors = hyde_colors()
+        colors = hyde_colors() or (make_theme_from_wallpaper() and hyde_colors())
         if not colors:
-            self.ui.say("HyDE theme colours not found — change wallpaper once in HyDE.", True)
+            self.ui.say("No wallpaper colours found — set a wallpaper first.", True)
             return
         self.current["colors"] = list(colors)
         if self.current["effect"] == "Off":
@@ -1261,6 +1575,8 @@ class RefreshUIMixin:
         self.mode_switch.set_mode(mode)
         self.mode_switch.reload_colours()
         self.ui.visible(self.effect_row.box, not synced)
+        self.ui.visible(self.watch_box, synced and not hyde_installed())
+        self.watch_row.update(WATCH_OPTS, load_watch_seconds())
         self.ui.visible(self.prof_card, not synced)
         self.ui.visible(self.zone_card, not synced and effect in ("Static", "Breath"))
         self.ui.visible(self.ctrl_sub, synced or effect != "Off")
@@ -1273,7 +1589,7 @@ class RefreshUIMixin:
         }
         note = notes.get(effect, "")
         if synced:
-            note = (f"HyDE controls the keyboard in its {mode} colours. "
+            note = (f"Wallpaper sync controls the keyboard in its {mode} colours. "
                     "Pick Off to use effects, zones and profiles.")
         self.mode_note.set_text(note)
         self.ui.visible(self.mode_note, bool(note))
@@ -1309,6 +1625,14 @@ class SettingsMixin:
         self._refresh_ui()
         self._apply()
 
+    def _set_watch_seconds(self, seconds):
+        try:
+            save_state(self.profiles, self.active_slot, watch_seconds=seconds)
+        except OSError as err:
+            self.ui.say(f"Save failed: {err}", True)
+            return
+        self.watch_row.update(WATCH_OPTS, seconds)
+
     def _set_effect(self, name):
         self.current["effect"] = name
         self._refresh_ui()
@@ -1334,7 +1658,7 @@ class SettingsMixin:
     def _apply(self):
         profile = hyde_profile() if load_hyde_auto() else _copy_profile(self.current)
         if not profile:
-            self.ui.say("HyDE theme colours not found — change wallpaper once in HyDE.", True)
+            self.ui.say("No wallpaper colours found — set a wallpaper first.", True)
             return
         self.ui.act(lambda: send_rgb(profile, self.ui.ActionError), "Applying RGB…")
 
@@ -1366,21 +1690,71 @@ if __name__ == "__main__" and sys.argv[1:] == ["--apply"]:
     profs, slot = load_state()
     profile = hyde_profile() if load_hyde_auto() else profs[slot]
     if not profile:
-        sys.exit("HyDE theme colours not found.")
+        sys.exit("Theme colours not found.")
     print(send_rgb(profile))
 elif __name__ == "__main__" and sys.argv[1:] == ["--hyde-sync"]:
     try:
         print(hyde_sync_headless())
     except RGBError as err:
-        print(f"HyDE sync: {err}", file=sys.stderr)
+        print(f"Wallpaper sync: {err}", file=sys.stderr)
         sys.exit(1)
 
 
+elif __name__ == "__main__" and sys.argv[1:2] == ["--wallpaper-sync"]:
+    # One run by hand or from a hook: --wallpaper-sync [picture]. Always remakes theme.css.
+    try:
+        print(wallpaper_sync_once(sys.argv[2] if len(sys.argv) > 2 else None, force=True))
+    except RGBError as err:
+        print(f"Wallpaper sync: {err}", file=sys.stderr)
+        sys.exit(1)
+elif __name__ == "__main__" and sys.argv[1:] == ["--wallpaper-watch"]:
+    wallpaper_watch()
 RGB_PLUGIN_EOF
 
 chmod 0644 "$PLUGIN"
 python3 -c "import py_compile; py_compile.compile('$PLUGIN', doraise=True)"
 
+# ------------------------------------------------------------------ wallpaper sync
+# One small background program follows the wallpaper of any tool (HyDE, Caelestia, swww, hyprpaper,
+# swaybg ...). With HyDE, the colours HyDE writes are used as before; the program only fills the gap.
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+AUTOSTART_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+say "Adding wallpaper sync"
+# Remove what older versions installed (a path trigger), then start fresh.
+systemctl --user disable --now loq-wallpaper-sync.path loq-wallpaper-sync.service >/dev/null 2>&1 || true
+rm -f "$UNIT_DIR/loq-wallpaper-sync.path"
+pkill -u "$(id -u)" -f 'rgb.py --wallpaper-watch' >/dev/null 2>&1 || true
+if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  mkdir -p "$UNIT_DIR"
+  cat > "$UNIT_DIR/loq-wallpaper-sync.service" <<UNIT_EOF
+[Unit]
+Description=LOQ Center: keyboard and app colours follow the wallpaper
+
+[Service]
+ExecStart=/usr/bin/env python3 $PLUGIN --wallpaper-watch
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT_EOF
+  { systemctl --user daemon-reload && systemctl --user enable loq-wallpaper-sync.service >/dev/null 2>&1 \
+      && systemctl --user restart loq-wallpaper-sync.service; } \
+    || say "Wallpaper sync was not started. Run: systemctl --user enable --now loq-wallpaper-sync"
+else
+  # No systemd user session (Void, Alpine, Artix with runit or OpenRC ...): start it with the desktop.
+  mkdir -p "$AUTOSTART_DIR"
+  cat > "$AUTOSTART_DIR/loq-wallpaper-sync.desktop" <<DESK_EOF
+[Desktop Entry]
+Type=Application
+Name=LOQ Center wallpaper sync
+Exec=/usr/bin/env python3 $PLUGIN --wallpaper-watch
+NoDisplay=true
+DESK_EOF
+  nohup python3 "$PLUGIN" --wallpaper-watch >/dev/null 2>&1 &
+  say "No systemd user session: wallpaper sync starts with your desktop (autostart entry)."
+  say "If your Hyprland does not read autostart entries, add to hyprland.conf:  exec-once = python3 $PLUGIN --wallpaper-watch"
+fi
 say "Reloading udev rules"
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=usb --subsystem-match=hidraw

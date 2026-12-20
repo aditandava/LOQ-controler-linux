@@ -23,7 +23,7 @@ class ZonesCardMixin:
         act_row = ui.Gtk.Box(spacing=8)
         act_row.set_homogeneous(True)
         act_row.pack_start(ui.button("Set All Zones", self._set_all), True, True, 0)
-        act_row.pack_start(ui.button("HyDE Sync", self._hyde_sync), True, True, 0)
+        act_row.pack_start(ui.button("Wallpaper Sync", self._hyde_sync), True, True, 0)
         act_row.pack_start(ui.button("Apply", self._apply), True, True, 0)
         self.zone_card.pack_start(act_row, False, False, 0)
         ui.add(page, self.zone_card)
@@ -66,9 +66,9 @@ class ZonesCardMixin:
             self._apply()
 
     def _hyde_sync(self):
-        colors = hyde_colors()
+        colors = hyde_colors() or (make_theme_from_wallpaper() and hyde_colors())
         if not colors:
-            self.ui.say("HyDE theme colours not found — change wallpaper once in HyDE.", True)
+            self.ui.say("No wallpaper colours found — set a wallpaper first.", True)
             return
         self.current["colors"] = list(colors)
         if self.current["effect"] == "Off":

@@ -3,10 +3,12 @@
 base/header.py
 base/constants/sys.py
 base/constants/speed_opts.py
+base/constants/watch_opts.py
 base/style.py
 state/rgberror.py
 state/copy_profile.py
 state/load_hyde_mode.py
+state/load_watch_seconds.py
 state/save_state.py
 device/rules.py
 device/hidraw.py
@@ -21,6 +23,11 @@ hyde_sync/theme_shades.py
 hyde_sync/cache_shades.py
 hyde_sync/hyde_shades.py
 hyde_sync/hyde_sync_headless.py
+wallpaper_sync/wallpaper_path.py
+wallpaper_sync/wallpaper_pixels.py
+wallpaper_sync/wallpaper_palette.py
+wallpaper_sync/wallpaper_theme_css.py
+wallpaper_sync/wallpaper_sync.py
 tab/mode_switch/motion/mode_slide_seconds.py
 tab/mode_switch/motion/mix_rgb.py
 tab/mode_switch/icons/draw_power_icon.py

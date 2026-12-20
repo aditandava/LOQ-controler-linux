@@ -5,4 +5,5 @@ uninstall.sh
 pyusb.sh
 udev.sh
 plugin.sh
+wallpaper_service.sh
 finish.sh
